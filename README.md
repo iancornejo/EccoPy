@@ -384,6 +384,12 @@ ds = exr.run(xr.open_dataset("mrms3d.nc")["reflectivity"], dtype=np.float32)
 ds.to_netcdf("ecco.nc")
 ```
 
+From the shell, `eccopy run in.nc out.nc --var DBZ --window "7 km"`
+classifies one variable of a NetCDF file and writes the result;
+`eccopy run in2.nc out2.nc --var DBZ --config out.nc` repeats that run on
+other data, and `eccopy info out.nc` describes a file (`eccopy run --help`
+lists every option).
+
 ## Plotting
 
 EccoPy draws no figures. Every output array has the same shape as the

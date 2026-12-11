@@ -44,6 +44,9 @@ dev = [
     "build>=1.0",
 ]
 
+[project.scripts]
+eccopy = "eccopy.cli:main"
+
 [project.urls]
 Repository = "https://github.com/iancornejo/EccoPy"
 "Algorithm Reference" = "https://doi.org/10.1175/JTECH-D-22-0019.1"

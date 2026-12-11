@@ -6,6 +6,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **An `eccopy` command** (also `python -m eccopy`): `eccopy run IN.nc
+  OUT.nc --var DBZ [--module 3d] [--window "7 km"] [--dtype float32]
+  [--texture-params JSON|@file] [--names lrose] ...` classifies a variable
+  of any file xarray opens and writes the result; `--config` repeats the
+  run recorded in an earlier EccoPy output (or a JSON config), with any
+  other options overriding it; `eccopy info OUT.nc` prints what a file
+  holds. Needs `eccopy[xarray]`.
 - **`eccopy.xr`: run EccoPy on xarray DataArrays.** `xr.run(da, ...)` takes
   coordinates from the DataArray (m or km to km; datetime64 or s/min/h to
   seconds; degrees of latitude/longitude to spacing via
