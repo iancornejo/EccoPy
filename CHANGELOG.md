@@ -6,6 +6,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **`eccopy.products`: the 2-D composites LROSE's Ecco writes.**
+  `products.composite(result, dbz=, heights=)` gives the composite echo
+  type (each column's highest code, which is the ECCO-COMP priority order
+  of the 3-D paper: deep, mid, shallow, elevated convective, mixed, high,
+  mid, low stratiform), column-maximum convectivity, texture and
+  reflectivity, and convective and stratiform tops, following
+  `ConvStratFinder::_set2DFields()`: the convective top counts shallow to
+  deep convection but not elevated, and eccopy3d columns below
+  `min_frac_texture` coverage are missing. `products.convective_dbz()` is
+  reflectivity where convective. Works on eccopy3d and eccopy2d_v results;
+  `products.LROSE_NAMES` maps each field to its LROSE name.
 - **Every result carries the settings that produced it**, as `result.config`:
   the EccoPy version, the module, the window, coordinate and kernel modes,
   the dtype, every parameter object and each option that changes results
