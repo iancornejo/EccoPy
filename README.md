@@ -14,6 +14,8 @@ makes no assumption about coordinate system, file format, or radar type: you
 supply reflectivity plus coordinate or spacing arrays, and get back
 classification arrays of the same shape.
 
+Documentation, with the API reference: <https://iancornejo.github.io/EccoPy/>
+
 ```python
 from eccopy import eccopy3d
 from eccopy.params import WindowSpec

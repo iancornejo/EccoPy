@@ -1,4 +1,5 @@
 site_name: EccoPy
+site_url: https://iancornejo.github.io/EccoPy/
 site_description: ECCO convective-stratiform echo classification and convectivity in Python
 repo_url: https://github.com/iancornejo/EccoPy
 repo_name: iancornejo/EccoPy
@@ -6,9 +7,30 @@ edit_uri: ""
 
 theme:
   name: material
+  font: false                      # Geom is self-hosted (docs/assets/fonts)
+  logo: assets/radar-mark.svg
+  favicon: assets/favicon.svg
+  palette:
+    scheme: default
+    primary: custom
+    accent: custom
   features:
     - navigation.sections
     - content.code.copy
+
+extra_css:
+  - assets/stylesheets/artglass.css
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/iancornejo/EccoPy
+      name: EccoPy on GitHub
+    - icon: material/web
+      link: https://iancornejo.github.io/
+      name: Ian C. Cornejo
+
+copyright: EccoPy by Ian C. Cornejo
 
 nav:
   - Home: index.md
@@ -33,8 +55,12 @@ plugins:
         python:
           options:
             docstring_style: numpy
+            docstring_section_style: list
             show_source: false
             show_root_heading: true
+            show_root_full_path: false
+            separate_signature: true
+            line_length: 80
             members_order: source
             filters: ["!^_"]
 
