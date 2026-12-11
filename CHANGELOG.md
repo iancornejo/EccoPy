@@ -6,6 +6,31 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Instrument presets** (`eccopy.presets`): `presets.get(name).kwargs()`
+  gives the `run()` arguments of each upstream ECCO-V driver (`spol_rhi`,
+  `seapol_rhi`, `spol_rhi_gridded`, `apr3`, `cloudsat`, `cloudnet`), of
+  the ECCO-V paper's HCR settings (`hcr`) and of the 3-D paper's GPM
+  comparison (`gpm_dpr_3d`). Each records its source file or section and,
+  in `notes`, what the source assumes or does that EccoPy does not (pixel
+  windows on native or regridded data, speckle removal, the near-radar
+  check). `eccopy run --preset NAME` and `eccopy presets` on the command
+  line.
+- **`presets.dbz_base_for_band(band)`**: 0 dBZ for S, C, X and Ku band,
+  −10 dBZ for Ka and W band (3-D paper; the Cloudnet driver adds Ku).
+- **`presets.window_for_grid(spacing_km)`**: a texture radius for coarser
+  grids after the 3-D paper's Sec. 3f (7 km on a 1-km grid, 12.5 km on a
+  5-km grid, straight-line between, 7 km below 1 km; warns beyond 5 km).
+  The paper's intermediate values (its Table 1) could not be read, so the
+  straight line is an assumption. Checked by coarsening two 1-km cases to
+  2–5 km and finding the radius that best keeps the 1-km convective
+  fraction: on the bundled MRMS composite (2-D-H) 9.0, 9.5, 11.0 and
+  11.0 km against the line's 8.3, 9.6, 11.0 and 12.3 km; on the bundled
+  WRF volume (3-D) 8.0, 9.0, 9.0 and 12.5 km against 8.4, 9.8, 11.1 and
+  12.5 km, within one kernel step at each grid. With the radius kept at
+  7 km the convective fraction fell from 9.2% to 3.5% (2-D-H) and from
+  34% to 15% (3-D) at 5 km. The paper's other option, a lower
+  `texture_limit_high`, is not offered: the text gives 23.7 dBZ without
+  the grid it belongs to.
 - **The near-radar check (code 30) through `eccopy2d_v.run()`**: new
   `elevation` (ray elevation angle in degrees, a scalar or one per column)
   and `first_gate` (the row next to the radar). With them,
