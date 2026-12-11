@@ -26,7 +26,7 @@ from __future__ import annotations
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Optional, Union
+from typing import Optional, Union, cast
 
 import numpy as np
 from numba import njit
@@ -132,7 +132,7 @@ def _resolve_radius_rows_1d(window: WindowSpec,
     The radii are the same integers 1.1 resolved over the full array.
     """
     if window.is_pixel:
-        return np.full((1, n), int(window.size), dtype=int)
+        return np.full((1, n), int(cast(int, window.size)), dtype=int)
     if spacing is None:
         raise ValueError(
             "A physical-unit WindowSpec requires a spacing array; "
@@ -1615,8 +1615,9 @@ def _prepare_texture_2d(radius_km: float,
     iy0, iy1 = int(max_ny_tex), int(ny - max_ny_tex)
     ix0, ix1 = int(max_nx_tex), int(nx - max_nx_tex)
     row_kernel = np.full(ny, ROW_SKIP, dtype=np.int64)
-    jdx_parts, jdy_parts = [], []
-    seen = {}
+    jdx_parts: list = []
+    jdy_parts: list = []
+    seen: dict = {}
     if iy1 > iy0 and ix1 > ix0:
         ok, dy_lo, dy_hi, dx_lo, dx_hi = _row_spacing_range(
             dy, dx, iy0, iy1, ix0, ix1)

@@ -75,7 +75,7 @@ Typical usage
 
 from __future__ import annotations
 from dataclasses import dataclass, field
-from typing import Optional, Union
+from typing import Optional, Union, cast
 
 import numpy as np
 
@@ -270,7 +270,7 @@ def run(dbz: Union[np.ndarray, list],
         mcl = (min_convective_length if isinstance(min_convective_length, WindowSpec)
                else WindowSpec(min_convective_length))
         if mcl.is_pixel:
-            min_len_base = float(mcl.size)
+            min_len_base = float(cast(int, mcl.size))
             spacing_base_len = np.ones_like(spacing)
         else:
             min_len_base = mcl.base_value

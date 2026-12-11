@@ -24,16 +24,16 @@ This module provides:
 
 from __future__ import annotations
 
-from typing import Tuple
+from typing import Tuple, Union
 
 import numpy as np
 
 EARTH_RADIUS_KM = 6371.0088
 
 
-def haversine_distance(lat1: float, lon1: float,
-                       lat2: float, lon2: float,
-                       radius_km: float = EARTH_RADIUS_KM) -> float:
+def haversine_distance(lat1: Union[float, np.ndarray], lon1: Union[float, np.ndarray],
+                       lat2: Union[float, np.ndarray], lon2: Union[float, np.ndarray],
+                       radius_km: float = EARTH_RADIUS_KM) -> np.ndarray:
     """
     Great-circle distance between two points on a sphere.
 

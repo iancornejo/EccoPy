@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import fields
-from typing import Any, Mapping, Type, TypeVar
+from typing import Any, Mapping, Type, TypeVar, cast
 
 import numpy as np
 
@@ -35,13 +35,13 @@ class _Serializable:
     def to_dict(self) -> dict:
         """Every field, as plain Python values (JSON-safe; ±inf is written
         as JSON's Infinity, which from_json reads back)."""
-        return {f.name: _to_builtin(getattr(self, f.name)) for f in fields(self)}
+        return {f.name: _to_builtin(getattr(self, f.name)) for f in fields(cast(Any, self))}
 
     @classmethod
     def from_dict(cls: Type[T], d: Mapping[str, Any]) -> T:
         """Build from a dict of field values; missing fields keep their
         defaults, unknown keys raise ValueError."""
-        known = {f.name for f in fields(cls)}
+        known = {f.name for f in fields(cast(Any, cls))}
         unknown = sorted(set(d) - known)
         if unknown:
             raise ValueError(f"Unknown {cls.__name__} field(s): {unknown}")

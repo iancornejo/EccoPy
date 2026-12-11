@@ -137,6 +137,7 @@ def run(da, module: Optional[str] = None, *, height=None, temp=None, melt=None,
 
     module = module or _infer_module(da)
     dims = da.dims
+    result: Any
     if (vel is not None or elevation is not None) and module != "eccopy2d_v":
         raise ValueError(f"vel and elevation are used by eccopy2d_v only, not {module}")
     if module == "eccopy3d" and run_kwargs.get("tile") is not None:

@@ -54,6 +54,7 @@ def test_wheel_includes_mat_data_files(tmp_path):
     )
     assert any("disk_strels" in n for n in mat_files)
     assert any("disk_decomp" in n for n in mat_files)
+    assert "eccopy/py.typed" in names, "py.typed (PEP 561 marker) missing from the wheel"
 
 
 def test_core_package_data_declared_in_pyproject():

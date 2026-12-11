@@ -155,7 +155,7 @@ def find_clumps_2d(convectivity: np.ndarray,
         if n_clumps == 0:
             return []
         bboxes = find_objects(labeled, max_label=n_clumps)
-        clumps = []
+        fallback: List[dict] = []
         for cid, bbox in enumerate(bboxes, start=1):
             if bbox is None:
                 continue
@@ -163,8 +163,8 @@ def find_clumps_2d(convectivity: np.ndarray,
             local_area = _pixel_area(bbox)
             clump = _geom_for_mask(local_mask, bbox, local_area)
             if clump['area_km2'] >= area_floor:
-                clumps.append(clump)
-        return clumps
+                fallback.append(clump)
+        return fallback
 
     # ------------------------------------------------------------
     # Stage 1: primary envelope clumping

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import replace
-from typing import Optional, Tuple, Union
+from typing import Optional, Tuple, Union, cast
 
 import numpy as np
 
@@ -28,7 +28,7 @@ from ..core.texture import (ROW_SKIP, _as_float_array, _max_half_width,
 
 
 def _tile_size(tile: Union[int, tuple]) -> Tuple[int, int]:
-    ty, tx = (tile, tile) if np.ndim(tile) == 0 else tuple(tile)
+    ty, tx = (tile, tile) if np.ndim(tile) == 0 else tuple(cast(tuple, tile))
     ty, tx = int(ty), int(tx)
     if ty < 1 or tx < 1:
         raise ValueError(f"tile sizes must be positive; got {tile!r}")
@@ -83,6 +83,7 @@ def tiled_texture(src, tile, radius_km: float, sp_y_2d: np.ndarray, sp_x_2d: np.
 
             if echo_top is not None:
                 # Highest level reaching dbz_for_echo_tops, as run() finds it.
+                assert echo_top_height is not None
                 hgt = echo_top_height[:, y0:y1, x0:x1]
                 top = np.full((y1 - y0, x1 - x0), -np.inf)
                 any_reach = np.zeros_like(top, dtype=bool)

@@ -36,6 +36,7 @@ dependencies = [
 plot = ["matplotlib>=3.7"]
 io = ["netCDF4>=1.6"]
 xarray = ["xarray>=2023.1", "netCDF4>=1.6"]
+docs = ["mkdocs>=1.6,<2", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
 dev = [
     "pytest>=7.4",
     "pytest-cov",
@@ -59,7 +60,12 @@ where = ["."]
 include = ["eccopy*"]
 
 [tool.setuptools.package-data]
-eccopy = ["core/data/disk_strels/*.mat", "core/data/disk_decomp/*.mat"]
+eccopy = ["core/data/disk_strels/*.mat", "core/data/disk_decomp/*.mat", "py.typed"]
+
+[tool.mypy]
+files = ["eccopy"]
+exclude = ["eccopy/tests/"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["eccopy/tests"]

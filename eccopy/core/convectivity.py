@@ -9,13 +9,15 @@ refl_texture_2d(), which returns NaN texture at those points.
 """
 
 from __future__ import annotations
+from typing import Optional
+
 import numpy as np
 
 
 def texture_to_convectivity_linear(texture: np.ndarray,
                                    upper_lim: float,
                                    lower_lim: float = 0.0,
-                                   out: np.ndarray = None) -> np.ndarray:
+                                   out: Optional[np.ndarray] = None) -> np.ndarray:
     """
     Linear scaling of texture onto convectivity.
 

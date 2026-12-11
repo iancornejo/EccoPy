@@ -338,6 +338,7 @@ def run(dbz: Union[np.ndarray, list],
         elif elev_arr.shape != (nx,):
             raise ValueError(f"elevation must be a scalar or shape (X,) = ({nx},); "
                              f"got {elev_arr.shape}")
+        assert first_gate is not None
         first_row = int(first_gate)
         if not -nz <= first_row < nz:
             raise ValueError(f"first_gate {first_gate} is outside the {nz} rows")
@@ -367,6 +368,7 @@ def run(dbz: Union[np.ndarray, list],
     # class_sub_2d copies temp before clamping it, so a view is enough.
     temp_arr = broadcast_temp_field(temp, dbz.shape, copy=False)
 
+    assert melt_arr is not None    # melt was checked above
     echo_sub = class_sub_2d(
         echo_basic,
         height=height_arr,

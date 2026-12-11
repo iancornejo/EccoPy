@@ -35,7 +35,7 @@ Typical usage
 from __future__ import annotations
 import warnings
 from dataclasses import dataclass, field
-from typing import Optional, Union
+from typing import Any, Optional, Union, cast
 
 import numpy as np
 
@@ -57,7 +57,7 @@ class Result3D:
     echo_type:       np.ndarray   # shape (Z, Y, X)
     convectivity:    np.ndarray   # shape (Z, Y, X)
     texture:         Optional[np.ndarray]   # shape (Z, Y, X); None if run(..., return_texture=False)
-    fraction_active: np.ndarray   # shape (Y, X)
+    fraction_active: Optional[np.ndarray]   # shape (Y, X)
     n_clumps:        int
     # Physical radius (km) of the texture window actually used, resolved
     # from the `window` argument against the grid spacing. Available for
@@ -79,7 +79,7 @@ class Result3D:
     config: Optional[dict] = field(default=None, repr=False)   # the settings run() used; see eccopy.params.config
 
 
-def run(dbz: Union[np.ndarray, list],
+def run(dbz: Any,
         coords_z: Union[np.ndarray, list],
         coords_y: Union[np.ndarray, list],
         coords_x: Union[np.ndarray, list],
@@ -281,7 +281,7 @@ def run(dbz: Union[np.ndarray, list],
     elif isinstance(window, WindowSpec):
         if window.is_pixel:
             med_sp = float(np.nanmedian(np.stack([sp_y_2d, sp_x_2d])))
-            radius_km = window.size * med_sp
+            radius_km = cast(int, window.size) * med_sp
         else:
             if window._base_kind != "length_m":
                 raise ValueError(

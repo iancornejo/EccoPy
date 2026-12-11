@@ -1,0 +1,47 @@
+site_name: EccoPy
+site_description: ECCO convective-stratiform echo classification and convectivity in Python
+repo_url: https://github.com/iancornejo/EccoPy
+repo_name: iancornejo/EccoPy
+edit_uri: ""
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+
+nav:
+  - Home: index.md
+  - API reference:
+      - eccopy1d: api/eccopy1d.md
+      - eccopy2d_v: api/eccopy2d_v.md
+      - eccopy2d_h: api/eccopy2d_h.md
+      - eccopy3d: api/eccopy3d.md
+      - Parameters: api/params.md
+      - Presets: api/presets.md
+      - Composites: api/products.md
+      - NetCDF files: api/io.md
+      - xarray: api/xr.md
+      - Statistics: api/stats.md
+      - Core algorithms: api/core.md
+  - Changelog: changelog.md
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          options:
+            docstring_style: numpy
+            show_source: false
+            show_root_heading: true
+            members_order: source
+            filters: ["!^_"]
+
+markdown_extensions:
+  - admonition
+  - tables
+  - pymdownx.superfences
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true

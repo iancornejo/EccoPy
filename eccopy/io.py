@@ -433,6 +433,7 @@ def _rebuild(module: str, config: dict, data: dict, attrs: dict, coords: dict):
     """The module's result object (and the composite, if written) from the
     arrays of a file, keyed by EccoPy name, with echo types as int8 codes."""
     float_type = np.dtype(config.get("dtype", "float64"))
+    result: Any
 
     def echo_back(codes):
         if codes is None:
@@ -472,7 +473,8 @@ def _rebuild(module: str, config: dict, data: dict, attrs: dict, coords: dict):
     if "echo_type_comp" in data:
         composite = products.Composite(
             echo_type=echo_back(data["echo_type_comp"]),
-            convectivity=data.get("convectivity_comp"), texture=data.get("texture_comp"),
+            convectivity=data.get("convectivity_comp"),  # type: ignore[arg-type]
+            texture=data.get("texture_comp"),
             dbz=data.get("dbz_comp"), conv_top_km=data.get("conv_top_km"),
             strat_top_km=data.get("strat_top_km"), echo_top_km=data.get("echo_top_km"),
             fraction_active=data.get("fraction_active"),

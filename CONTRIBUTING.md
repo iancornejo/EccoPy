@@ -119,3 +119,15 @@ prints a table of run time and peak memory per case, each measured in its
 own process after Numba is warmed up. The cases are fixed and seeded, so a
 CHANGELOG entry that quotes speed or memory can say which case it used and
 anyone can rerun it on the same machine.
+
+## Documentation site and type checks
+
+```bash
+pip install -e ".[docs]"
+mkdocs serve                  # the site at http://127.0.0.1:8000, rebuilt on save
+python -m mypy                # settings in pyproject.toml; CI runs this too
+```
+
+The site (`mkdocs.yml`, `docs/`) is the README, an API reference built
+from the docstrings and the CHANGELOG. `.github/workflows/docs.yml`
+publishes it with GitHub Pages on every push to `main`.

@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import dataclass, field
-from typing import Dict, List, Union
+from typing import Any, Dict, List, Union
 
 from .params import ClassificationParams, TextureParams, WindowSpec
 
@@ -46,9 +46,9 @@ class Preset:
     instrument: str
     source: str
     window: Union[int, WindowSpec]
-    texture: Dict[str, float] = field(default_factory=dict)
-    classification: Dict[str, float] = field(default_factory=dict)
-    run_options: Dict[str, object] = field(default_factory=dict)
+    texture: Dict[str, Any] = field(default_factory=dict)
+    classification: Dict[str, Any] = field(default_factory=dict)
+    run_options: Dict[str, Any] = field(default_factory=dict)
     notes: str = ""
 
     def texture_params(self) -> TextureParams:
