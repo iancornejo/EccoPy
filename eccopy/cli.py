@@ -73,6 +73,8 @@ def _build_parser() -> argparse.ArgumentParser:
     r.add_argument("--temp", help="coordinate or variable with temperature (deg C)")
     r.add_argument("--melt", help="coordinate or variable with the melt field (eccopy2d_v)")
     r.add_argument("--topo", help="coordinate or variable with terrain height (eccopy2d_v)")
+    r.add_argument("--vel", help="variable with radial velocity, m/s (eccopy2d_v): combine "
+                                 "reflectivity and velocity texture")
     r.add_argument("--terrain-ht", help="variable with terrain height (eccopy3d)")
     r.add_argument("--no-height", action="store_true",
                    help="eccopy3d: don't use the vertical coordinate as height")
@@ -102,6 +104,8 @@ def _run(args) -> int:
     if args.config:
         cfg = _load_config(args.config)
         module = module or cfg.get("module")
+        if cfg.get("velocity") and not args.vel:
+            raise SystemExit("eccopy: that run used radial velocity; give it with --vel")
         kwargs.update(run_kwargs_from_config(cfg))
     if args.window:
         kwargs["window"] = WindowSpec.from_string(args.window)
@@ -127,7 +131,7 @@ def _run(args) -> int:
         da = ds_in[args.var].load()
         fields = {}
         for opt, key in ((args.height, "height"), (args.temp, "temp"), (args.melt, "melt"),
-                         (args.topo, "topo"), (args.terrain_ht, "terrain_ht")):
+                         (args.topo, "topo"), (args.terrain_ht, "terrain_ht"), (args.vel, "vel")):
             if opt:
                 fields[key] = ds_in[opt].load() if opt in ds_in else opt
         if args.no_height:

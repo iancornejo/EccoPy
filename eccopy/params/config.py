@@ -76,7 +76,7 @@ def run_kwargs_from_config(config: dict) -> dict:
     """
     kwargs: dict = {}
     for key, value in config.items():
-        if key in ("eccopy_version", "module", "texture_radius_km"):
+        if key in ("eccopy_version", "module", "texture_radius_km", "velocity"):
             continue
         if key in _PARAM_CLASSES:
             kwargs[key] = None if value is None else _PARAM_CLASSES[key].from_dict(value)

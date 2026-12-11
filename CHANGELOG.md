@@ -6,6 +6,25 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Radial-velocity texture for Doppler vertically pointing radars**:
+  `eccopy2d_v.run(..., vel=...)`. A port of `f_velTexture.m` (the echo
+  mask eroded with MATLAB's `strel('disk', 5)`, texture as for
+  reflectivity with `vel_base` subtracted, the eroded edge refilled from
+  the nearest pixel of the same echo region) and of the combined
+  convectivity of ECCO-V Sec. 3a and `run_ecco_v_cloudnet.m`:
+  (TDBZ / `texture_limit_high`) × (TVEL / `vel_texture_limit_high`),
+  capped at 1, and reflectivity-only where velocity texture is missing.
+  New `TextureParams.vel_base` (−20 m/s) and `vel_texture_limit_high`
+  (5 m/s), `Result2DV.vel_texture`, written by `eccopy.io` as
+  `vel_texture` (`VEL_TEXTURE` with LROSE names), `eccopy.xr.run(vel=...)`
+  and `eccopy run --vel`. Identical to a line-by-line reading of
+  `f_velTexture.m` on 12 test curtains, ties in the refill included. One
+  deliberate difference: the driver leaves the reflectivity-only fallback
+  unclipped, so its convectivity can exceed 1 where velocity is missing;
+  EccoPy clips it to 1 like every other convectivity, which changes no
+  echo type. Cost: the erosion and refill add about half the texture time
+  (0.39 s against 0.18 s for a 500 × 2880 curtain; 6.8 s against 4.6 s for
+  770 × 20 000). Results without `vel` are unchanged.
 - **An `eccopy` command** (also `python -m eccopy`): `eccopy run IN.nc
   OUT.nc --var DBZ [--module 3d] [--window "7 km"] [--dtype float32]
   [--texture-params JSON|@file] [--names lrose] ...` classifies a variable

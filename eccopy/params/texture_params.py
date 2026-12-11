@@ -35,6 +35,14 @@ class TextureParams(_Serializable):
     dbz_for_echo_tops    : float       Reflectivity threshold defining
                                        echo top; populates Result3D.
                                        echo_top_km.                   Default: 18.
+
+    Velocity texture (eccopy2d_v with `vel` only; ECCO-V paper Sec. 3a,
+    f_velTexture.m and run_ecco_v_cloudnet.m). Ignored without `vel`.
+    -----------------------------------------------------------------
+    vel_base             : float       Subtracted from velocity before
+                                       texture (velBase), m/s.         Default: -20.
+    vel_texture_limit_high : float     Velocity texture scale
+                                       (upperLimVEL), m/s.             Default: 5.
     """
 
     dbz_base:          float = 0.0
@@ -45,6 +53,8 @@ class TextureParams(_Serializable):
     use_dbz_col_max:   bool  = False
     min_valid_dbz:     Optional[float] = None
     dbz_for_echo_tops: float = 18.0
+    vel_base:          float = -20.0
+    vel_texture_limit_high: float = 5.0
 
     def resolve_min_valid_dbz(self, module_default: float) -> float:
         """
