@@ -86,11 +86,13 @@ class ClassificationParams(_Serializable):
     each_subclump_min_area_frac     : float  Default: 0.02
     each_subclump_min_area_km2      : float  Default: 2.0
     min_overlap_for_convective_clumps : int  Default: 1
-        TITAN/LROSE interval-clumping overlap requirement. Only the
-        default of 1 is implemented, where interval clumping is exactly
-        equivalent to 6-connectivity (3-D) / 4-connectivity (2-D)
-        labeling. Any other value raises NotImplementedError rather
-        than silently returning connectivity-based results.
+        TITAN/LROSE interval-clumping overlap for the primary convective
+        clumps (eccopy3d, eccopy2d_h): runs of convective points along x
+        in neighbouring rows or levels join a clump when they overlap by
+        this many grid points; 0 joins runs whose corners touch
+        diagonally and -n joins runs up to n points apart, as in TITAN.
+        At 1 this is face connectivity (6-connected in 3-D, 4 in 2-D).
+        The dual-threshold steps always use 1, as LROSE does.
 
     3-D sub-type thresholds (from ConvStratFinder constructor)
     ----------------------------------------------------------
@@ -139,15 +141,9 @@ class ClassificationParams(_Serializable):
     min_strat_fraction_for_strat_below:     float = 0.9    # was 0.5  - FIXED
 
     def __post_init__(self):
-        """Reject parameter values whose behaviour is not implemented."""
-        if self.min_overlap_for_convective_clumps != 1:
-            raise NotImplementedError(
-                "min_overlap_for_convective_clumps="
-                f"{self.min_overlap_for_convective_clumps} is not implemented. "
-                "EccoPy's clumping uses scipy.ndimage.label, which reproduces "
-                "TITAN/LROSE interval clumping only at min_overlap=1 (where the "
-                "two are exactly equivalent). Supporting a higher value requires "
-                "a true interval-overlap implementation; until that exists and "
-                "is validated against reference output, this raises rather than "
-                "silently returning 6-/4-connectivity results."
-            )
+        """Reject parameter values that cannot be used."""
+        mo = self.min_overlap_for_convective_clumps
+        if isinstance(mo, bool) or int(mo) != mo:
+            raise ValueError(
+                f"min_overlap_for_convective_clumps must be an integer; got {mo!r}")
+        self.min_overlap_for_convective_clumps = int(mo)

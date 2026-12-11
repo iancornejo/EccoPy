@@ -6,6 +6,21 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **`min_overlap_for_convective_clumps` other than 1** (`eccopy3d`,
+  `eccopy2d_h`). `core/interval_clumping.py` ports TITAN's interval
+  clumping from lrose-core's libs/euclid step by step (finding intervals,
+  the overlap scan with its moving start index, the seed fill in scan
+  order), so any integer overlap gives LROSE's clumps; 1 still uses the
+  face-connectivity labelling, which it equals exactly (labels included,
+  checked on random masks). Overlap 0 equals connectivity with diagonal
+  neighbours along x, and other values match a plain all-pairs reading of
+  the C code. One TITAN detail is kept: for two runs that begin at the same
+  column, the overlap test uses the other run's length, so the link can
+  hold one way only. As in LROSE, only the primary clumps use the setting;
+  the dual-threshold steps use 1. On the bundled WRF volume, overlaps of
+  0, 2, 3 and 5 change 1.0%, 0.1%, 0.3% and 1.2% of echo voxels against 1.
+  Values other than integers raise `ValueError` (other values used to raise
+  `NotImplementedError`).
 - **Instrument presets** (`eccopy.presets`): `presets.get(name).kwargs()`
   gives the `run()` arguments of each upstream ECCO-V driver (`spol_rhi`,
   `seapol_rhi`, `spol_rhi_gridded`, `apr3`, `cloudsat`, `cloudnet`), of
