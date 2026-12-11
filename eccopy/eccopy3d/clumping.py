@@ -15,8 +15,8 @@ ALGORITHM (dual-threshold clumping):
     3-D connected-component labeling of convectivity >= min_convectivity_
     for_convective (the PRIMARY threshold), 6-connectivity (face-adjacent),
     matching LROSE's interval clumping at min_overlap=1, the TDRP default
-    for min_overlap_for_convective_clumps. Other values are rejected by
-    ClassificationParams; see the note below.
+    for min_overlap_for_convective_clumps. Other values use the port of
+    TITAN's interval clumping in core/interval_clumping.py.
     Clumps below min_valid_volume_for_convective are dropped entirely at
     this stage - never split, never emitted - matching loadClumpVector's
     outer volume check, which gates entry to the dual-threshold split.
@@ -67,16 +67,12 @@ QUIRK, faithfully reproduced (found in ClumpProps.cc::_computeProps()):
   for a 2-D-only computation, but since the C++ output is our ground
   truth, we reproduce it exactly rather than "fixing" it.
 
-CONNECTIVITY CAVEAT: TITAN's underlying interval-based clumping supports
-min_overlap_for_convective_clumps > 1 (require >1 column of horizontal
-overlap between adjacent rows/planes to connect). All three validation
-cases (SPOL, WRF, SEA) use the TDRP default of 1, which is exactly
-equivalent to standard 6-connectivity (3-D) / 4-connectivity (2-D)
-labeling -- so scipy.ndimage.label is a safe stand-in here. If a future
-Supporting a higher value requires a true interval-overlap
-implementation. Until that exists, ClassificationParams rejects any value
-other than 1 (NotImplementedError) rather than silently returning
-connectivity-based results.
+CONNECTIVITY: at min_overlap_for_convective_clumps = 1, the TDRP default
+used by all three validation cases (SPOL, WRF, SEA), TITAN's interval
+clumping is exactly 6-connectivity (3-D) / 4-connectivity (2-D), so
+scipy.ndimage.label does the primary clumping. Other values go through
+core/interval_clumping.py, a step-by-step port of TITAN's interval
+clumping. The dual-threshold steps always use 1, as LROSE does.
 
 ARRAY CONVENTION: (Z, Y, X), matching EccoPy-3D's data-agnostic shape
 contract (see eccopy3d.classify.run()).
@@ -113,6 +109,15 @@ _STRUCT_6[:, 1, 1] = 1
 _STRUCT_4 = generate_binary_structure(2, 1)  # 2-D cross (4-connectivity)
 
 
+def _label_primary(active: np.ndarray, min_overlap: int):
+    """Primary clumps: face connectivity at min_overlap 1 (scipy, as
+    before), TITAN interval clumping otherwise."""
+    if min_overlap == 1:
+        return label(active, structure=_STRUCT_6)
+    from ..core.interval_clumping import interval_labels
+    return interval_labels(active, min_overlap)
+
+
 def find_clumps_3d(convectivity: np.ndarray,
                    spacing: Optional[np.ndarray],
                    min_conv: float,
@@ -131,7 +136,8 @@ def find_clumps_3d(convectivity: np.ndarray,
                    dx_km: Optional[float] = None,
                    dy_km: Optional[float] = None,
                    dz0_km: Optional[float] = None,
-                   spacing_1d: Optional[Sequence[np.ndarray]] = None) -> List[dict]:
+                   spacing_1d: Optional[Sequence[np.ndarray]] = None,
+                   min_overlap: int = 1) -> List[dict]:
     """
     Find 3-D convective clumps using the real two-stage dual-threshold
     algorithm (see module docstring for the full port description).
@@ -249,7 +255,7 @@ def find_clumps_3d(convectivity: np.ndarray,
     # straight volume filter. Matches loadClumpVector's non-dual branch.
     # ------------------------------------------------------------
     if not use_dual_thresholds:
-        labeled, n_clumps = label(active, structure=_STRUCT_6)
+        labeled, n_clumps = _label_primary(active, min_overlap)
         del active
         if n_clumps == 0:
             return []
@@ -271,7 +277,7 @@ def find_clumps_3d(convectivity: np.ndarray,
             "dx_km, dy_km, and dz0_km are required when use_dual_thresholds=True"
         )
 
-    labeled_primary, n_primary = label(active, structure=_STRUCT_6)
+    labeled_primary, n_primary = _label_primary(active, min_overlap)
     del active
     if n_primary == 0:
         return []

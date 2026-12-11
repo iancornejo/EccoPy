@@ -275,8 +275,11 @@ between the two will not behave identically at the same numeric value.
 `terrain_ht` is supplied, where they raise the boundaries to
 `max(threshold, terrain + value)`.
 
-Only `min_overlap_for_convective_clumps = 1` is implemented, where interval
-clumping and 6-/4-connectivity coincide; other values raise.
+`min_overlap_for_convective_clumps` is TITAN's interval-clumping overlap
+for the primary convective clumps: runs of convective points along x in
+neighbouring rows or levels join when they overlap by that many points (0
+joins runs touching at a corner, −n runs up to n points apart). At the
+default of 1 this is face connectivity (6-connected in 3-D, 4 in 2-D).
 
 ### `VerticalParams` (`eccopy3d` only)
 

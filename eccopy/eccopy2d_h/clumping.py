@@ -53,6 +53,15 @@ from scipy.ndimage import label, find_objects
 from ..eccopy3d.clumping import _grow_regions, _STRUCT_4
 
 
+def _label_primary(active: np.ndarray, min_overlap: int):
+    """Primary clumps: 4-connectivity at min_overlap 1, TITAN interval
+    clumping (core/interval_clumping.py) otherwise."""
+    if min_overlap == 1:
+        return label(active, structure=_STRUCT_4)
+    from ..core.interval_clumping import interval_labels
+    return interval_labels(active, min_overlap)
+
+
 def find_clumps_2d(convectivity: np.ndarray,
                    spacing_y: np.ndarray,
                    spacing_x: np.ndarray,
@@ -62,7 +71,8 @@ def find_clumps_2d(convectivity: np.ndarray,
                    secondary_threshold: float = 0.65,
                    all_subclumps_min_area_frac: float = 0.33,
                    each_subclump_min_area_frac: float = 0.02,
-                   each_subclump_min_area_km2: float = 2.0) -> List[dict]:
+                   each_subclump_min_area_km2: float = 2.0,
+                   min_overlap: int = 1) -> List[dict]:
     """
     Find 2-D convective clumps in horizontal composite data using the
     same two-stage dual-threshold structure as eccopy3d/clumping.py's
@@ -141,7 +151,7 @@ def find_clumps_2d(convectivity: np.ndarray,
     # ------------------------------------------------------------
     if not use_dual_thresholds:
         active = (~np.isnan(convectivity)) & (convectivity >= min_conv)
-        labeled, n_clumps = label(active, structure=_STRUCT_4)
+        labeled, n_clumps = _label_primary(active, min_overlap)
         if n_clumps == 0:
             return []
         bboxes = find_objects(labeled, max_label=n_clumps)
@@ -160,7 +170,7 @@ def find_clumps_2d(convectivity: np.ndarray,
     # Stage 1: primary envelope clumping
     # ------------------------------------------------------------
     active_primary = (~np.isnan(convectivity)) & (convectivity >= min_conv)
-    labeled_primary, n_primary = label(active_primary, structure=_STRUCT_4)
+    labeled_primary, n_primary = _label_primary(active_primary, min_overlap)
     if n_primary == 0:
         return []
 

@@ -243,16 +243,14 @@ def test_return_intermediates_without_levels_stays_none():
 # Parameter validation and terrain handling
 # ---------------------------------------------------------------------
 
-def test_min_overlap_other_than_one_raises():
-    """
-    Only min_overlap=1 is implemented (where interval clumping and
-    6-/4-connectivity coincide). Any other value must fail loudly rather
-    than silently returning connectivity-based results.
-    """
-    ClassificationParams(min_overlap_for_convective_clumps=1)  # default: fine
-
-    for bad in (0, 2, 3):
-        with pytest.raises(NotImplementedError, match="min_overlap"):
+def test_min_overlap_takes_any_integer():
+    """TITAN's interval clumping takes any integer overlap (see
+    core/interval_clumping.py); anything else is rejected."""
+    for ok in (1, 0, 2, -1, 3.0):
+        assert ClassificationParams(min_overlap_for_convective_clumps=ok) \
+            .min_overlap_for_convective_clumps == int(ok)
+    for bad in (1.5, True):
+        with pytest.raises(ValueError, match="min_overlap"):
             ClassificationParams(min_overlap_for_convective_clumps=bad)
 
 

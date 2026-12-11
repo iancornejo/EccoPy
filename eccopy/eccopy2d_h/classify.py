@@ -430,6 +430,7 @@ def run(dbz: Union[np.ndarray, list],
         all_subclumps_min_area_frac=cp.all_subclumps_min_area_frac,
         each_subclump_min_area_frac=cp.each_subclump_min_area_frac,
         each_subclump_min_area_km2=cp.each_subclump_min_area_km2,
+        min_overlap=cp.min_overlap_for_convective_clumps,
     )
 
     # 4. Assign echo type codes - basic 1/2/3 only, no sub-typing
