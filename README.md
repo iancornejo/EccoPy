@@ -469,6 +469,12 @@ python examples/example_2d_v.py                # print results
 python examples/example_2d_v.py --outdir figs  # also save a figure
 ```
 
+`examples/example_gpm_dpr_3d.py` repeats the 3-D paper's GPM comparison on
+one DPR granule: it reads a 2A-DPR or 2A-Ku file (needs `h5py`), resamples
+it to the paper's 0.025° grid, runs `eccopy3d` with the paper's settings
+(`presets.get("gpm_dpr_3d")`) and tabulates ECCO's composite echo type
+against GPM's `typePrecip`. Without a file it runs on a synthetic swath.
+
 ## Statistics
 
 `eccopy.stats` works on any classified array:

@@ -6,6 +6,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **`examples/example_gpm_dpr_3d.py`**: the 3-D paper's GPM comparison
+  for one DPR granule. Reads 2A-DPR or 2A-Ku files of version 7 (FS group)
+  or 6 (NS group) with h5py, resamples the swath to the paper's
+  0.025-degree grid (nearest footprint within 3 km, linear between range
+  bins), runs `eccopy3d` with the `gpm_dpr_3d` preset and tabulates ECCO's
+  composite echo type against GPM's `typePrecip`, beside the paper's 84% /
+  88% agreement. Without a file it runs on a synthetic swath. The reader
+  is tested on fake granules of both layouts; it has not been run on a
+  real granule here.
 - **Tiled `eccopy3d` for very large grids**: `eccopy3d.run(..., tile=512)`
   computes texture, convectivity and echo tops one horizontal tile at a
   time, each read with a halo as wide as the texture window and textured
