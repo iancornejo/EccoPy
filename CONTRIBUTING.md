@@ -131,3 +131,9 @@ python -m mypy                # settings in pyproject.toml; CI runs this too
 The site (`mkdocs.yml`, `docs/`) is the README, an API reference built
 from the docstrings and the CHANGELOG. `.github/workflows/docs.yml`
 publishes it with GitHub Pages on every push to `main`.
+
+## Validation harnesses
+
+`validation/README.md` lists what each module has been checked against
+and holds the scripts for the checks still to run with MATLAB or LROSE
+(`eccopy1d` classification, `eccopy2d_h`).

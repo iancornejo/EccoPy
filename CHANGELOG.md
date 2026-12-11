@@ -6,6 +6,19 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Validation harnesses for the two modules without reference output**
+  (`validation/`). `eccopy1d`'s texture now has one: the upstream
+  `f_reflTexture.m`, run in GNU Octave 8, matches `refl_texture_1d` to
+  4.8e-12 dB on the bundled S-Pol RHI rows and 2.0e-13 dB on the bundled
+  disdrometer series, with the same points missing (Octave lacks
+  `fillmissing` and `sum(..., 'omitnan')`; a documented shim and a copy
+  without `'omitnan'` stand in, neither changing a value). Octave cannot
+  check the classification (its `strel('disk')` has no `n = 4`
+  approximation), so `validation/matlab_1d/` holds a MATLAB script and a
+  compare script for `eccopy1d`'s classification, and
+  `validation/lrose_2d_h/` exports the MRMS composite as a one-level grid
+  for LROSE Ecco and compares its output with `eccopy2d_h`. Both need a
+  MATLAB or LROSE run; `validation/README.md` gives the steps.
 - **An API reference site**: `mkdocs.yml` and `docs/` build the README,
   an API page per module from the docstrings (mkdocstrings) and the
   CHANGELOG; `.github/workflows/docs.yml` publishes it with GitHub Pages
