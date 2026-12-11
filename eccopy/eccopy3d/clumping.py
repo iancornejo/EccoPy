@@ -88,12 +88,21 @@ modified here.
 
 PERFORMANCE: per-clump work is restricted to each clump's tight bounding
 box via scipy.ndimage.find_objects(), as before -- cost scales with total
-clump volume, not n_clumps x grid_size.
+clump volume, not n_clumps x grid_size. Since 1.2, each sub-clump is
+labelled within its own columns' bounding box, region growing is a
+Numba queue rather than whole-box sweeps, and cell spacing can come from
+1-D axis spacing (`spacing_1d`) instead of a full (Z, Y, X) array. All
+of it gives the same clumps, bit for bit.
+
+MEMORY: float32 convectivity is used as is. A clump's `index` holds int32
+arrays (12 B per clump voxel instead of 24); the grid is far below 2**31
+cells per axis.
 """
 
 from __future__ import annotations
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 import numpy as np
+from numba import njit
 from scipy.ndimage import label, find_objects, generate_binary_structure
 
 _STRUCT_6 = np.zeros((3, 3, 3), dtype=int)
@@ -105,7 +114,7 @@ _STRUCT_4 = generate_binary_structure(2, 1)  # 2-D cross (4-connectivity)
 
 
 def find_clumps_3d(convectivity: np.ndarray,
-                   spacing: np.ndarray,
+                   spacing: Optional[np.ndarray],
                    min_conv: float,
                    min_vol_km3: float,
                    height_km: Optional[np.ndarray] = None,
@@ -121,7 +130,8 @@ def find_clumps_3d(convectivity: np.ndarray,
                    each_subclump_min_area_km2: float = 2.0,
                    dx_km: Optional[float] = None,
                    dy_km: Optional[float] = None,
-                   dz0_km: Optional[float] = None) -> List[dict]:
+                   dz0_km: Optional[float] = None,
+                   spacing_1d: Optional[Sequence[np.ndarray]] = None) -> List[dict]:
     """
     Find 3-D convective clumps using the real two-stage dual-threshold
     algorithm (see module docstring for the full port description).
@@ -129,9 +139,13 @@ def find_clumps_3d(convectivity: np.ndarray,
     Parameters
     ----------
     convectivity : np.ndarray, shape (Z, Y, X)
-    spacing : np.ndarray, shape (Z, Y, X)
-        Local point-to-point spacing, km. Used to compute each grid
-        cell's volume (spacing^3) for volume filters and geometry.
+        float32 or float64; float32 is used as is, and both thresholds are
+        compared in float64 either way.
+    spacing : np.ndarray, shape (Z, Y, X), or None
+        Local point-to-point spacing, km, whose cube is each cell's volume
+        (eccopy3d passes the geometric mean of dz, dy and dx). Pass None
+        together with `spacing_1d` to form those values only for clump
+        voxels instead of holding a full-size array.
     min_conv : float
         PRIMARY threshold, used to build the outer
         envelope clumps (stage 1), unlike the previous version.
@@ -161,22 +175,47 @@ def find_clumps_3d(convectivity: np.ndarray,
         use_dual_thresholds=True. Used ONLY to reproduce the
         each_subclump_min_area_km2 quirk described in the module
         docstring -- deliberately NOT the sub-clump's own local dz.
+    spacing_1d : (dz, dy, dx), optional
+        1-D spacing along each axis, km (lengths Z, Y, X), used when
+        `spacing` is None: a cell's spacing is cbrt(dz[z] * dy[y] * dx[x]),
+        the same product, in the same order, eccopy3d used to build the
+        full array from.
 
     Returns
     -------
     clumps : list of dicts, each with:
-        index (a (iz_arr, iy_arr, ix_arr) tuple of integer index arrays -
+        index (a (iz_arr, iy_arr, ix_arr) tuple of int32 index arrays -
             use as echo_type[clump['index']] = ...),
         volume_km3, vert_extent_km,
         n_pts_total, n_pts_shallow, n_pts_mid, n_pts_deep
     """
-    convectivity = np.asarray(convectivity, dtype=float)
-    spacing = np.asarray(spacing, dtype=float)
-    if spacing.shape != convectivity.shape:
-        raise ValueError(
-            f"spacing shape {spacing.shape} must match convectivity shape "
-            f"{convectivity.shape}"
-        )
+    convectivity = np.asarray(convectivity)
+    if convectivity.dtype not in (np.float32, np.float64):
+        convectivity = convectivity.astype(np.float64)
+    # Thresholds as float64 scalars, so float32 convectivity is compared in
+    # float64 (a float32 0.65 is 0.64999998); a no-op for float64 input.
+    min_conv = np.float64(min_conv)
+    secondary_threshold = np.float64(secondary_threshold)
+
+    if spacing is not None:
+        spacing = np.asarray(spacing, dtype=float)
+        if spacing.shape != convectivity.shape:
+            raise ValueError(
+                f"spacing shape {spacing.shape} must match convectivity shape "
+                f"{convectivity.shape}"
+            )
+        cell_spacing = None
+    else:
+        if spacing_1d is None:
+            raise ValueError("Pass either `spacing` or `spacing_1d`.")
+        cell_spacing = tuple(np.asarray(a, dtype=float) for a in spacing_1d)
+        if len(cell_spacing) != 3 or any(
+                a.ndim != 1 or a.shape[0] != n
+                for a, n in zip(cell_spacing, convectivity.shape)):
+            raise ValueError(
+                "spacing_1d must be three 1-D arrays (dz, dy, dx) whose "
+                f"lengths match convectivity's shape {convectivity.shape}"
+            )
 
     use_height = height_km is not None
     use_temp = (not use_height) and (temp is not None)
@@ -185,20 +224,33 @@ def find_clumps_3d(convectivity: np.ndarray,
     elif use_temp:
         temp = np.asarray(temp, dtype=float)
 
-    def _geom_for_mask(local_mask, bbox, local_spacing, local_height, local_temp):
+    def _masked_spacing(gbox, mask):
+        """Spacing of the voxels of `mask` (a boolean array over the global
+        box `gbox`), in the order `arr[gbox][mask]` gives them."""
+        if cell_spacing is None:
+            return spacing[gbox][mask]
+        return _masked_cell_spacing(mask, gbox, *cell_spacing)
+
+    def _geom_for_mask(mask, gbox):
         return _compute_geom(
-            local_mask, bbox, local_spacing, local_height, local_temp,
+            mask, gbox, _masked_spacing(gbox, mask),
+            height_km[gbox][mask] if use_height else None,
+            temp[gbox][mask] if use_temp else None,
             shallow_threshold_ht, deep_threshold_ht,
             shallow_threshold_temp, deep_threshold_temp,
         )
+
+    # NaN fails >=, so this is (~isnan(c) & (c >= min_conv)) without the
+    # two full-size temporaries.
+    active = convectivity >= min_conv
 
     # ------------------------------------------------------------
     # Fallback: no dual thresholds -- single-stage labeling at min_conv,
     # straight volume filter. Matches loadClumpVector's non-dual branch.
     # ------------------------------------------------------------
     if not use_dual_thresholds:
-        active = (~np.isnan(convectivity)) & (convectivity >= min_conv)
         labeled, n_clumps = label(active, structure=_STRUCT_6)
+        del active
         if n_clumps == 0:
             return []
         bboxes = find_objects(labeled, max_label=n_clumps)
@@ -206,11 +258,7 @@ def find_clumps_3d(convectivity: np.ndarray,
         for cid, bbox in enumerate(bboxes, start=1):
             if bbox is None:
                 continue
-            local_mask = labeled[bbox] == cid
-            local_spacing = spacing[bbox]
-            local_height = height_km[bbox] if use_height else None
-            local_temp = temp[bbox] if use_temp else None
-            clump = _geom_for_mask(local_mask, bbox, local_spacing, local_height, local_temp)
+            clump = _geom_for_mask(labeled[bbox] == cid, bbox)
             if clump['volume_km3'] >= min_vol_km3:
                 clumps.append(clump)
         return clumps
@@ -223,8 +271,8 @@ def find_clumps_3d(convectivity: np.ndarray,
             "dx_km, dy_km, and dz0_km are required when use_dual_thresholds=True"
         )
 
-    active_primary = (~np.isnan(convectivity)) & (convectivity >= min_conv)
-    labeled_primary, n_primary = label(active_primary, structure=_STRUCT_6)
+    labeled_primary, n_primary = label(active, structure=_STRUCT_6)
+    del active
     if n_primary == 0:
         return []
 
@@ -237,11 +285,8 @@ def find_clumps_3d(convectivity: np.ndarray,
 
         primary_mask = labeled_primary[bbox] == cid
         local_conv = convectivity[bbox]
-        local_spacing = spacing[bbox]
-        local_height = height_km[bbox] if use_height else None
-        local_temp = temp[bbox] if use_temp else None
 
-        primary_vol = float(np.sum(local_spacing[primary_mask] ** 3))
+        primary_vol = float(np.sum(_masked_spacing(bbox, primary_mask) ** 3))
         if primary_vol < min_vol_km3:
             # Dropped entirely -- never split, never emitted (matches the
             # outer volume check gating entry to _dualT->compute()).
@@ -262,12 +307,32 @@ def find_clumps_3d(convectivity: np.ndarray,
         # ------------------------------------------------------------
         # Stage 3: final volume filter, applied to EACH emitted piece
         # ------------------------------------------------------------
-        for sub_mask in sub_masks:
-            clump = _geom_for_mask(sub_mask, bbox, local_spacing, local_height, local_temp)
+        for sub_box, sub_mask in sub_masks:
+            gbox = tuple(slice(b.start + s.start, b.start + s.stop)
+                         for b, s in zip(bbox, sub_box))
+            clump = _geom_for_mask(sub_mask, gbox)
             if clump['volume_km3'] >= min_vol_km3:
                 clumps.append(clump)
 
     return clumps
+
+
+def _masked_cell_spacing(mask: np.ndarray, gbox: Tuple[slice, slice, slice],
+                         dz: np.ndarray, dy: np.ndarray,
+                         dx: np.ndarray) -> np.ndarray:
+    """
+    cbrt(dz[z] * dy[y] * dx[x]) for every voxel of `mask` (over the global
+    box `gbox`), in C order -- the values, and the order, that indexing a
+    full array np.cbrt(sp_z * sp_y * sp_x) with the mask gives, computed
+    one level at a time for the clump's own voxels only.
+    """
+    z0, y0, x0 = gbox[0].start, gbox[1].start, gbox[2].start
+    parts = []
+    for k in range(mask.shape[0]):
+        iy, ix = np.nonzero(mask[k])
+        if iy.size:
+            parts.append(np.cbrt(dz[z0 + k] * dy[y0 + iy] * dx[x0 + ix]))
+    return np.concatenate(parts) if parts else np.empty(0)
 
 
 def _dual_threshold_split(primary_mask: np.ndarray,
@@ -278,35 +343,39 @@ def _dual_threshold_split(primary_mask: np.ndarray,
                           each_km2: float,
                           dx_km: float,
                           dy_km: float,
-                          dz0_km: float) -> List[np.ndarray]:
+                          dz0_km: float) -> List[Tuple[tuple, np.ndarray]]:
     """
     Port of ClumpingDualThresh::compute() for ONE primary clump, already
     restricted to its local bounding box.
 
-    Returns a list of 3-D boolean masks (same local shape as
-    primary_mask), one per accepted sub-clump -- or a single-element list
-    containing primary_mask unchanged if splitting wasn't valid.
+    Returns a list of (box, mask) pairs, one per accepted sub-clump: `box`
+    is a tuple of slices within the primary clump's bounding box and
+    `mask` a boolean array over that box. If splitting wasn't valid, the
+    one pair is the whole box and primary_mask unchanged.
     """
+    whole = tuple(slice(0, n) for n in primary_mask.shape)
+
     # (a) composite: max convectivity among the CLUMP'S OWN member voxels
-    # per (y, x) column (not the whole column of the input grid).
-    masked_conv = np.where(primary_mask, local_conv, -np.inf)
-    composite = np.max(masked_conv, axis=0)
+    # per (y, x) column (not the whole column of the input grid). The
+    # `where=` reduction gives the values np.where(mask, conv, -inf).max()
+    # gives, without a float copy of the box.
+    composite = np.max(local_conv, axis=0, where=primary_mask, initial=-np.inf)
     footprint = np.any(primary_mask, axis=0)
     composite = np.where(footprint, composite, np.nan)
 
     n_comp = int(np.sum(footprint))  # envelope footprint size (pixels)
     if n_comp == 0:
-        return [primary_mask]
+        return [(whole, primary_mask)]
 
     # (b) 2-D label the composite at the secondary threshold
     active_secondary = footprint & (composite >= secondary_threshold)
     labeled_sec, n_secondary = label(active_secondary, structure=_STRUCT_4)
 
     if n_secondary == 0:
-        return [primary_mask]
+        return [(whole, primary_mask)]
 
     # (c) validity of each candidate sub-clump
-    sizes = np.array([np.sum(labeled_sec == i) for i in range(1, n_secondary + 1)])
+    sizes = np.bincount(labeled_sec.ravel(), minlength=n_secondary + 1)[1:]
     sum_size = float(np.sum(sizes))
     frac_all_parts = sum_size / n_comp
 
@@ -317,40 +386,44 @@ def _dual_threshold_split(primary_mask: np.ndarray,
 
     # (d) give up splitting -> use original clump unchanged
     if (frac_all_parts < all_frac) or (n_large_enough < 2):
-        return [primary_mask]
+        return [(whole, primary_mask)]
 
     # renumber valid sub-clumps 1..n_large_enough, in original label order
-    valid_grid = np.zeros_like(labeled_sec, dtype=int)
-    next_id = 0
-    for i in range(1, n_secondary + 1):
-        if valid[i - 1]:
-            next_id += 1
-            valid_grid[labeled_sec == i] = next_id
+    lut = np.zeros(n_secondary + 1, dtype=int)
+    lut[1:][valid] = np.arange(1, n_large_enough + 1)
+    valid_grid = lut[labeled_sec]
+    next_id = n_large_enough
 
     # (e) grow valid sub-clumps back out to fill the full envelope
     grown_grid = _grow_regions(valid_grid, composite, footprint)
 
     # (f) re-mask the primary clump's own 3-D voxels by grown sub-region,
-    # 3-D label each, keep only the largest fragment if it splits
+    # 3-D label each, keep only the largest fragment if it splits. Each
+    # sub-region is labelled within its own columns' bounding box: cropping
+    # keeps the raster order of every voxel, so the labels, and the
+    # largest-fragment choice, are those of the whole box.
     out_masks = []
-    for sub_id in range(1, next_id + 1):
-        column_mask = (grown_grid == sub_id)  # (Y, X)
-        sub_mask_3d = primary_mask & column_mask[np.newaxis, :, :]
+    for sub_id, cols in enumerate(find_objects(grown_grid, max_label=next_id), start=1):
+        if cols is None:
+            continue
+        column_mask = grown_grid[cols] == sub_id  # (y, x) within the sub-box
+        sub_mask_3d = primary_mask[(slice(None),) + cols] & column_mask[np.newaxis, :, :]
         if not np.any(sub_mask_3d):
             continue
+        box = (whole[0],) + cols
         labeled_3d, n3d = label(sub_mask_3d, structure=_STRUCT_6)
         if n3d <= 1:
-            out_masks.append(sub_mask_3d)
+            out_masks.append((box, sub_mask_3d))
         else:
             # keep only the largest connected fragment
             counts = np.bincount(labeled_3d.ravel())
             counts[0] = 0  # ignore background
             best = int(np.argmax(counts))
-            out_masks.append(labeled_3d == best)
+            out_masks.append((box, labeled_3d == best))
 
     if not out_masks:
         # shouldn't normally happen, but fall back safely
-        return [primary_mask]
+        return [(whole, primary_mask)]
 
     return out_masks
 
@@ -365,102 +438,138 @@ def _grow_regions(seed_grid: np.ndarray,
     adopts the label of whichever already-assigned neighbour has the
     HIGHEST value_grid value, repeating until nothing changes.
 
-    Vectorized: each iteration considers all 4 neighbour directions at
-    once (rather than the C++'s randomized single-cell visit order).
-    Ties (identical composite values among competing neighbours) are
-    broken by direction-scan order -- a negligible difference on real
+    All cells reached in one step are decided together, from the labels
+    the previous step left (rather than the C++'s randomized single-cell
+    visit order). Ties (identical composite values among competing
+    neighbours) go to the first neighbour in the order below, (y+1, x),
+    (y-1, x), (y, x+1), (y, x-1) -- a negligible difference on real
     floating-point convectivity data.
+
+    EccoPy 1.1 swept the whole box with np.roll once per step; since 1.2 a
+    Numba queue visits each cell only when it is reached. Same steps, same
+    order, same result.
     """
-    grown = seed_grid.copy()
-    # value grid used for comparisons; unassigned/out-of-footprint cells
-    # act as always-losing neighbours (-inf) so they never propagate.
-    vals = np.where(footprint, value_grid, -np.inf)
-
-    unassigned = footprint & (grown == 0)
-    if not np.any(unassigned):
-        return grown
-
-    while True:
-        best_val = np.full(grown.shape, -np.inf)
-        best_id = np.zeros(grown.shape, dtype=int)
-
-        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            nb_id = np.roll(np.roll(grown, dy, axis=0), dx, axis=1)
-            nb_val = np.roll(np.roll(vals, dy, axis=0), dx, axis=1)
-            # zero-out wrapped-around edges (roll wraps; we don't want that)
-            if dy == -1:
-                nb_id[-1, :] = 0; nb_val[-1, :] = -np.inf
-            elif dy == 1:
-                nb_id[0, :] = 0; nb_val[0, :] = -np.inf
-            if dx == -1:
-                nb_id[:, -1] = 0; nb_val[:, -1] = -np.inf
-            elif dx == 1:
-                nb_id[:, 0] = 0; nb_val[:, 0] = -np.inf
-
-            better = (nb_id > 0) & (nb_val > best_val)
-            best_val = np.where(better, nb_val, best_val)
-            best_id = np.where(better, nb_id, best_id)
-
-        can_grow = unassigned & (best_id > 0)
-        if not np.any(can_grow):
-            break  # converged (or isolated unreachable cells -- shouldn't
-                    # happen since footprint is 4-connected by construction
-                    # of the original clump's projection, but be safe)
-
-        grown = np.where(can_grow, best_id, grown)
-        unassigned = footprint & (grown == 0)
-        if not np.any(unassigned):
-            break
-
+    grown = np.array(seed_grid, dtype=np.int64, copy=True)
+    # value grid used for comparisons; out-of-footprint cells act as
+    # always-losing neighbours (-inf) so they never propagate.
+    vals = np.where(footprint, value_grid, -np.inf).astype(np.float64, copy=False)
+    _grow_regions_core(grown, vals, np.ascontiguousarray(footprint, dtype=np.bool_))
     return grown
+
+
+@njit(cache=True)
+def _grow_regions_core(grown, vals, footprint):
+    ny, nx = grown.shape
+    dys = (1, -1, 0, 0)
+    dxs = (0, 0, 1, -1)
+    queued = np.zeros((ny, nx), dtype=np.bool_)
+    fy = np.empty(ny * nx, dtype=np.int64)
+    fx = np.empty(ny * nx, dtype=np.int64)
+    gy = np.empty(ny * nx, dtype=np.int64)
+    gx = np.empty(ny * nx, dtype=np.int64)
+    new_id = np.empty(ny * nx, dtype=np.int64)
+
+    # First step: unassigned footprint cells next to an assigned cell.
+    nf = 0
+    for iy in range(ny):
+        for ix in range(nx):
+            if not footprint[iy, ix] or grown[iy, ix] != 0:
+                continue
+            for d in range(4):
+                jy = iy + dys[d]
+                jx = ix + dxs[d]
+                if 0 <= jy < ny and 0 <= jx < nx and grown[jy, jx] > 0:
+                    fy[nf] = iy
+                    fx[nf] = ix
+                    nf += 1
+                    queued[iy, ix] = True
+                    break
+
+    while nf > 0:
+        # Decide every cell of this step from the labels as they stand...
+        for k in range(nf):
+            iy = fy[k]
+            ix = fx[k]
+            best_val = -np.inf
+            best = 0
+            for d in range(4):
+                jy = iy + dys[d]
+                jx = ix + dxs[d]
+                if 0 <= jy < ny and 0 <= jx < nx:
+                    nid = grown[jy, jx]
+                    if nid > 0 and vals[jy, jx] > best_val:
+                        best_val = vals[jy, jx]
+                        best = nid
+            new_id[k] = best
+        # ...then apply them all, and queue the cells they newly reach.
+        for k in range(nf):
+            grown[fy[k], fx[k]] = new_id[k]
+        ng = 0
+        for k in range(nf):
+            if new_id[k] == 0:
+                continue
+            for d in range(4):
+                jy = fy[k] + dys[d]
+                jx = fx[k] + dxs[d]
+                if (0 <= jy < ny and 0 <= jx < nx and footprint[jy, jx]
+                        and grown[jy, jx] == 0 and not queued[jy, jx]):
+                    queued[jy, jx] = True
+                    gy[ng] = jy
+                    gx[ng] = jx
+                    ng += 1
+        fy, gy = gy, fy
+        fx, gx = gx, fx
+        nf = ng
 
 
 def _compute_geom(local_mask: np.ndarray,
                   bbox: Tuple[slice, slice, slice],
-                  local_spacing: np.ndarray,
-                  local_height_km: Optional[np.ndarray],
-                  local_temp: Optional[np.ndarray],
+                  masked_spacing: np.ndarray,
+                  masked_height_km: Optional[np.ndarray],
+                  masked_temp: Optional[np.ndarray],
                   shallow_threshold_ht: float,
                   deep_threshold_ht: float,
                   shallow_threshold_temp: float,
                   deep_threshold_temp: float) -> dict:
     """
     Compute volume, vertical extent, and shallow/mid/deep point counts
-    for ONE clump, given arrays already cropped to that clump's bounding
-    box - so every operation here touches only the clump's small local
-    volume, not the full grid.
+    for ONE clump. `local_mask` is a boolean array over the global box
+    `bbox`; `masked_spacing`, `masked_height_km` and `masked_temp` hold
+    the values of the mask's voxels, in the order arr[bbox][local_mask]
+    gives them -- so every operation here touches only the clump itself.
     """
-    iz_local, iy_local, ix_local = np.where(local_mask)
+    iz_local, iy_local, ix_local = np.nonzero(local_mask)
     n_total = len(iz_local)
 
     z0 = bbox[0].start
     y0 = bbox[1].start
     x0 = bbox[2].start
-    iz_arr = iz_local + z0
-    iy_arr = iy_local + y0
-    ix_arr = ix_local + x0
+    iz_arr = (iz_local + z0).astype(np.int32)
+    iy_arr = (iy_local + y0).astype(np.int32)
+    ix_arr = (ix_local + x0).astype(np.int32)
+    del iy_local, ix_local
 
-    cell_vol = local_spacing[local_mask] ** 3
+    cell_vol = masked_spacing ** 3
     vol = float(np.sum(cell_vol))
 
-    if local_height_km is not None:
-        h = local_height_km[local_mask]
+    if masked_height_km is not None:
+        h = masked_height_km
         vert_extent = float(np.nanmax(h) - np.nanmin(h))
         # NOTE: <= for shallow (not <) to match ConvStratFinder::
         # StormClump::computeGeom() exactly: "zKm <= shallowBoundaryKm".
         n_shallow = int(np.sum(h <= shallow_threshold_ht))
         n_deep = int(np.sum(h >= deep_threshold_ht))
         n_mid = n_total - n_shallow - n_deep
-    elif local_temp is not None:
-        t = local_temp[local_mask]
+    elif masked_temp is not None:
+        t = masked_temp
         vert_extent = float((iz_local.max() - iz_local.min() + 1)
-                            * np.nanmedian(local_spacing[local_mask]))
+                            * np.nanmedian(masked_spacing))
         n_shallow = int(np.sum(t >= shallow_threshold_temp))
         n_deep = int(np.sum(t < deep_threshold_temp))
         n_mid = n_total - n_shallow - n_deep
     else:
         vert_extent = float((iz_local.max() - iz_local.min() + 1)
-                            * np.nanmedian(local_spacing[local_mask])) if n_total else 0.0
+                            * np.nanmedian(masked_spacing)) if n_total else 0.0
         n_shallow = n_deep = 0
         n_mid = n_total
 
@@ -473,5 +582,3 @@ def _compute_geom(local_mask: np.ndarray,
         'n_pts_mid':      n_mid,
         'n_pts_deep':     n_deep,
     }
-
-

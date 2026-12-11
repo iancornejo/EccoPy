@@ -196,7 +196,8 @@ def melt_layer_from_temp(temp_2d: np.ndarray) -> np.ndarray:
     return melt
 
 
-def broadcast_temp_field(temp: np.ndarray, target_shape: tuple) -> np.ndarray:
+def broadcast_temp_field(temp: np.ndarray, target_shape: tuple,
+                         copy: bool = True) -> np.ndarray:
     """
     Accept a temperature field given either as a full field matching the
     target shape, or as a single vertical profile (a sounding) to be
@@ -219,6 +220,10 @@ def broadcast_temp_field(temp: np.ndarray, target_shape: tuple) -> np.ndarray:
     target_shape : tuple
         The full field shape this temperature array should match -
         (Z, X) for EccoPy-2D-V, (Z, Y, X) for EccoPy-3D.
+    copy : bool
+        For a 1-D profile, return a writable full-size copy (default) or,
+        with copy=False, a read-only broadcast view of the same values,
+        which takes no memory per point.
 
     Returns
     -------
@@ -241,7 +246,8 @@ def broadcast_temp_field(temp: np.ndarray, target_shape: tuple) -> np.ndarray:
         # Reshape to (Z, 1, 1, ...) so it broadcasts across every
         # remaining (horizontal) axis of target_shape.
         new_shape = (nz,) + (1,) * (len(target_shape) - 1)
-        return np.broadcast_to(temp.reshape(new_shape), target_shape).copy()
+        view = np.broadcast_to(temp.reshape(new_shape), target_shape)
+        return view.copy() if copy else view
 
     raise ValueError(
         f"temp has shape {temp.shape}, which matches neither the full "

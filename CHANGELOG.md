@@ -5,6 +5,71 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **`dtype=np.float32` for `eccopy1d.run()`, `eccopy2d_v.run()` and
+  `eccopy3d.run()`**, as `eccopy2d_h.run()` has had since 1.1 (and for
+  `refl_texture_1d()`, `class_basic()` and `class_sub_2d()`). Float outputs
+  come back as float32 at half the memory; `eccopy3d`'s `echo_type` stays
+  int16. The 1-D fill and every texture sum stay float64, coverage is
+  decided in float64, and every threshold is compared in float64, so only
+  the rounding of each stored value changes - at most about 1.6e-6 dB in
+  texture and 6e-8 in convectivity. On the bundled S-Pol RHI (5 windows
+  and options), disdrometer series and WRF volume (8 configurations), a
+  2 x 2 tiled WRF volume, a sparse MRMS-like volume built from the bundled
+  composite and synthetic GPM-DPR curtains (about 18 million classified
+  points in all), one voxel changed echo type - its float64 convectivity
+  was 0.4999999973, which float32 rounds to the 0.5 threshold - and no
+  clump count changed. Opt-in; the default stays float64.
+- **`eccopy3d.run(return_texture=False)`** converts texture into
+  convectivity in place and returns `texture=None`, so one float array per
+  voxel exists instead of two. Convectivity and echo types are unchanged.
+  `texture_to_convectivity_linear()` takes `out=` for this.
+- `eccopy3d.run()` accepts `height` as a `(Z,)` profile, used as a
+  broadcast view, as `temp` already could be.
+- `broadcast_temp_field(..., copy=False)` returns a read-only view.
+
+### Changed
+- **`eccopy3d` holds about a third of the memory, with bit-identical
+  results.** float32 reflectivity is used as is (no float64 copy). Cell
+  volumes for clumping are formed from the 1-D axis spacing for clump
+  voxels only, with the same arithmetic as the full (Z, Y, X) spacing
+  arrays 1.1 built (32 B per voxel). Clump indices are int32 (12 B per
+  clump voxel instead of 24), each sub-clump is labelled within its own
+  columns' bounding box, the envelope's column maximum is taken without a
+  float copy of the box, the echo top is a running maximum over levels,
+  and `set_echo_type_3d()`'s second pass runs one level at a time. Peak
+  memory above the input, per voxel, on a dense tiled WRF volume (16
+  million voxels): 92.8 B in 1.1, 26.7 B now, 18.6 B with float32 and
+  14.6 B with float32 and `return_texture=False`; on a sparse MRMS-like
+  volume (36 million voxels): 67.7, 22.3, 14.4 and 10.4 B. Checked bit for
+  bit against frozen copies of the 1.1.0 clumping and echo-type code
+  (`tests/_reference_impls/clumping_3d_v1_1_0.py`) and against 1.1.0 itself
+  on the cases above.
+- **Sub-clump region growing (`_grow_regions`, shared by `eccopy3d` and
+  `eccopy2d_h`) runs in Numba**, visiting each cell when it is reached
+  instead of sweeping the whole box with `np.roll` at every step; the same
+  steps in the same order, so identical results, including ties. With
+  per-label sizes from one `np.bincount`, clumping on the dense WRF volume
+  drops from 3.95 s to 0.65 s.
+- **Less memory in `eccopy2d_v` and `eccopy1d`, with bit-identical
+  results.** float32 reflectivity is used as is, 1-D horizontal spacing
+  stays a broadcast view instead of a full (Z, X) copy, the padded fill is
+  built once and shifted in place, and melt and temperature profiles are
+  views. `class_basic()` copies convectivity once instead of twice and no
+  longer builds a full-size array for every mixed area it checks for rain
+  below the melting layer. Peak memory on a synthetic DPR curtain at 1 km
+  columns (7 million pixels): 110 B per pixel in 1.1, 70 B now, 54 B with
+  float32.
+- `texture_to_convectivity_linear()` compares texture against a nonzero
+  `texture_limit_low` in float64 for float32 texture too, like every other
+  threshold. Nothing changes for float64.
+
+### Fixed
+- `eccopy3d.run()` documented `coords_z`/`coords_y`/`coords_x` as `(Z,)` or
+  `(Z, Y, X)`, but full (Z, Y, X) coordinate arrays failed with a
+  broadcasting error. Coordinates must be 1-D; anything else now raises a
+  `ValueError` saying so.
+
 ## [1.1.0] - 2026-11-22
 
 Speed and memory for the 2-D texture stage that `eccopy2d_h` and `eccopy3d`

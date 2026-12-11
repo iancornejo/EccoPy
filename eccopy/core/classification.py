@@ -173,6 +173,19 @@ def _load_decomp(radius: int):
     return _decomp_cache[r]
 
 
+def _float_type(a) -> np.dtype:
+    """float32 or float64 arrays keep their type; anything else is float64."""
+    dt = np.asarray(a).dtype
+    return dt if dt in (np.float32, np.float64) else np.dtype(np.float64)
+
+
+def _resolve_out_dtype(dtype) -> np.dtype:
+    dt = np.dtype(dtype)
+    if dt not in (np.float32, np.float64):
+        raise ValueError(f"dtype must be float32 or float64, got {dt}")
+    return dt
+
+
 def _line_h(length: int) -> np.ndarray:
     return np.ones((1, int(length)), dtype=bool)
 
@@ -368,7 +381,8 @@ def class_basic(conv: np.ndarray,
                 mixed_conv: float,
                 melt: Optional[np.ndarray] = None,
                 enlarge_mixed: int = 0,
-                enlarge_conv: int = 0) -> np.ndarray:
+                enlarge_conv: int = 0,
+                dtype=np.float64) -> np.ndarray:
     """
     Basic convective / mixed / stratiform classification.
     Port of MATLAB f_classBasic.m -- see module docstring for the
@@ -385,12 +399,22 @@ def class_basic(conv: np.ndarray,
         enables the "rain below melting layer" override check.
         Thresholded at `meltArea < 20` with a sentinel of 10,
         matching f_classBasic.m.
+    dtype : {np.float64, np.float32}
+        Floating type of the returned codes (exact in either). float32
+        `conv` is kept as float32 rather than copied to float64, and both
+        thresholds are compared in float64 either way.
+
     Returns
     -------
     result : 1=stratiform, 2=mixed, 3=convective, NaN=no data
     """
-    conv = conv.astype(float).copy()
-    result = np.full(conv.shape, np.nan)
+    # One working copy (it is modified below), in conv's own float type.
+    conv = np.array(conv, dtype=_float_type(conv), copy=True)
+    # Thresholds as float64 scalars, so float32 convectivity is compared in
+    # float64 (a float32 0.4 is 0.4000000060); a no-op for float64 input.
+    strat_mixed = np.float64(strat_mixed)
+    mixed_conv = np.float64(mixed_conv)
+    result = np.full(conv.shape, np.nan, dtype=_resolve_out_dtype(dtype))
 
     mask_mixed_orig = conv >= strat_mixed
     if not mask_mixed_orig.any():
@@ -406,7 +430,8 @@ def class_basic(conv: np.ndarray,
     # it drops the whole column's contribution whenever the
     # convectivity value at the melt-crossing pixel is NaN.
     if melt is not None:
-        melt = melt.astype(float).copy()
+        # Read only below, so no copy unless melt is not already float64.
+        melt = np.asarray(melt, dtype=float)
         labeled_mixed, n_mixed = label(mask_mixed, structure=_CONN8)
         for ii in range(1, n_mixed + 1):
             pix_flat = np.where((labeled_mixed == ii).ravel())[0]
@@ -419,9 +444,10 @@ def class_basic(conv: np.ndarray,
             ucols = np.unique(cols)
             conv_cols = conv[:, ucols]
             melt_cols = melt[:, ucols]
-            this_mat = np.zeros(conv.shape)
-            this_mat.ravel()[pix_flat] = 1
-            this_cols = this_mat[:, ucols]
+            # f_classBasic.m's thisMat(:,ucols), built for those columns
+            # only rather than as a full-size array per area.
+            this_cols = np.zeros((conv.shape[0], ucols.size))
+            this_cols[rows, np.searchsorted(ucols, cols)] = 1
 
             conv_cols = conv_cols[::-1, :]
             melt_cols = melt_cols[::-1, :]
@@ -609,7 +635,7 @@ def filter_short_convective_runs_1d(echo_type: np.ndarray,
     than less likely, which matters more given False Elimination of a
     real convective signature is a worse failure than the reverse.
     """
-    result = np.array(echo_type, dtype=float, copy=True)
+    result = np.array(echo_type, dtype=_float_type(echo_type), copy=True)
     if min_length_base is None or min_length_base <= 0:
         return result
 
@@ -640,7 +666,8 @@ def class_sub_2d(class_in: np.ndarray,
                   temp: np.ndarray,
                   elev: Optional[np.ndarray] = None,
                   first_row: Optional[int] = None,
-                  surf_alt_lim: float = 0.0) -> np.ndarray:
+                  surf_alt_lim: float = 0.0,
+                  dtype=np.float64) -> np.ndarray:
     """
     Sub-classification into echo type codes. Port of f_classSub.m.
 
@@ -683,6 +710,8 @@ def class_sub_2d(class_in: np.ndarray,
     elev, first_row : optional
         Near-aircraft override logic (rarely needed) -- see f_classSub.m.
     surf_alt_lim : float, metres
+    dtype : {np.float64, np.float32}
+        Floating type of the returned codes (exact in either).
 
     Returns
     -------
@@ -691,7 +720,8 @@ def class_sub_2d(class_in: np.ndarray,
         30 (near-aircraft override), 32/34/36/38 (convective
         elevated/shallow/mid/deep).
     """
-    class_in = np.asarray(class_in, dtype=float)
+    # Codes are exact in float32 too, so float32 input is used as is.
+    class_in = np.asarray(class_in, dtype=_float_type(class_in))
     height = np.asarray(height, dtype=float)
     melt_orig = np.asarray(melt, dtype=float)
     temp = np.asarray(temp, dtype=float).copy()  # mutated below; don't touch caller's array
@@ -700,7 +730,7 @@ def class_sub_2d(class_in: np.ndarray,
     if topo_arr.shape != height.shape:
         topo_arr = np.broadcast_to(topo_arr, height.shape)
 
-    result = np.full(class_in.shape, np.nan)
+    result = np.full(class_in.shape, np.nan, dtype=_resolve_out_dtype(dtype))
 
     conv_mask = (class_in == 3)
     labeled_conv, n_conv = label(conv_mask, structure=_CONN8)
@@ -917,28 +947,33 @@ def set_echo_type_3d(convectivity: np.ndarray,
         )
         echo_type[clump['index']] = category
 
-    # Pass 2 - stratiform/mixed for remaining points
-    unassigned = (echo_type == CATEGORY_MISSING)
-    has_conv = unassigned & ~np.isnan(convectivity) & (convectivity != 0)
+    # Pass 2 - stratiform/mixed for remaining points, one level at a time
+    # (the same tests as on the whole volume, with 2-D temporaries only).
+    # The threshold is a float64 scalar, so float32 convectivity is
+    # compared in float64.
+    max_conv_for_strat = np.float64(max_conv_for_strat)
+    for iz in range(nz):
+        et = echo_type[iz]
+        cv = convectivity[iz]
+        has_conv = (et == CATEGORY_MISSING) & ~np.isnan(cv) & (cv != 0)
 
-    mixed_mask = has_conv & (convectivity > max_conv_for_strat)
-    echo_type[mixed_mask] = CATEGORY_MIXED
+        mixed_mask = has_conv & (cv > max_conv_for_strat)
+        et[mixed_mask] = CATEGORY_MIXED
 
-    strat_mask = has_conv & ~mixed_mask
-    if use_height:
-        ht_broadcast = height_km
-        sh_b = shallow_bnd[np.newaxis, :, :]
-        dp_b = deep_bnd[np.newaxis, :, :]
-        echo_type[strat_mask & (ht_broadcast <= sh_b)] = CATEGORY_STRATIFORM_LOW
-        echo_type[strat_mask & (ht_broadcast >= dp_b)] = CATEGORY_STRATIFORM_HIGH
-        echo_type[strat_mask & (ht_broadcast > sh_b) & (ht_broadcast < dp_b)] = CATEGORY_STRATIFORM_MID
-    elif use_temp:
-        echo_type[strat_mask & (temp >= shallow_threshold_temp)] = CATEGORY_STRATIFORM_LOW
-        echo_type[strat_mask & (temp < shallow_threshold_temp)
-                  & (temp >= deep_threshold_temp)] = CATEGORY_STRATIFORM_MID
-        echo_type[strat_mask & (temp < deep_threshold_temp)] = CATEGORY_STRATIFORM_HIGH
-    else:
-        echo_type[strat_mask] = CATEGORY_MIXED
+        strat_mask = has_conv & ~mixed_mask
+        if use_height:
+            ht = height_km[iz]
+            et[strat_mask & (ht <= shallow_bnd)] = CATEGORY_STRATIFORM_LOW
+            et[strat_mask & (ht >= deep_bnd)] = CATEGORY_STRATIFORM_HIGH
+            et[strat_mask & (ht > shallow_bnd) & (ht < deep_bnd)] = CATEGORY_STRATIFORM_MID
+        elif use_temp:
+            tt = temp[iz]
+            et[strat_mask & (tt >= shallow_threshold_temp)] = CATEGORY_STRATIFORM_LOW
+            et[strat_mask & (tt < shallow_threshold_temp)
+               & (tt >= deep_threshold_temp)] = CATEGORY_STRATIFORM_MID
+            et[strat_mask & (tt < deep_threshold_temp)] = CATEGORY_STRATIFORM_HIGH
+        else:
+            et[strat_mask] = CATEGORY_MIXED
 
     return echo_type
 
@@ -1021,7 +1056,8 @@ def _strat_below(index: Tuple[np.ndarray, np.ndarray, np.ndarray],
 
     below = convectivity[iz_arr - 1, iy_arr, ix_arr]
     n_miss = int(np.sum(np.isnan(below)))
-    n_strat = int(np.sum(below < min_conv_for_conv))  # NaN-safe: NaN < x is False
+    # float64 threshold, so float32 convectivity is compared in float64.
+    n_strat = int(np.sum(below < np.float64(min_conv_for_conv)))  # NaN-safe: NaN < x is False
 
     n_total = n_miss + n_strat
     if n_total == 0:
