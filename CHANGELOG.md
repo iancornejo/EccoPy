@@ -6,6 +6,20 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **The near-radar check (code 30) through `eccopy2d_v.run()`**: new
+  `elevation` (ray elevation angle in degrees, a scalar or one per column)
+  and `first_gate` (the row next to the radar). With them,
+  sub-classification applies `f_classSub.m`'s check for airborne and
+  vertically pointing radars: a convective area with more than 10 pixels in
+  the first gate, not counting those within 500 m of the ground on upward
+  rays, is code 30, convective without a sub-type, because the radar does
+  not see its full vertical extent (shallow and mid always; elevated and
+  deep only when the rays point up). `class_sub_2d` already had the check
+  but `run()` could not reach it. `class_sub_2d`, this branch included, now
+  matches a line-by-line reading of `f_classSub.m` on 64 random cases.
+  Also `eccopy.xr.run(elevation=...)` and `eccopy run --elevation
+  --first-gate`; `first_gate` is recorded in `config`. Results without
+  them are unchanged.
 - **Radial-velocity texture for Doppler vertically pointing radars**:
   `eccopy2d_v.run(..., vel=...)`. A port of `f_velTexture.m` (the echo
   mask eroded with MATLAB's `strel('disk', 5)`, texture as for

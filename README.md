@@ -119,6 +119,8 @@ Sub-classified, from `eccopy2d_v` and `eccopy3d`:
 25 Mixed
 32 Convective Elevated  34 Convective Shallow
 36 Convective Mid       38 Convective Deep
+30 Convective, no sub-type (eccopy2d_v with `elevation` and `first_gate`:
+   cut off by the radar, so its vertical extent is not observed)
 ```
 
 Codes are non-contiguous because they come from the reference
@@ -301,7 +303,7 @@ Every module takes `window`, `coord_mode`, `kernel_mode` and
 | Module | Additional arguments |
 |---|---|
 | `eccopy1d` | `min_convective_length`, `dtype` |
-| `eccopy2d_v` | `height`, `melt`, `temp`, `topo`, `remove_surface_echo`, `dtype`, `vel` |
+| `eccopy2d_v` | `height`, `melt`, `temp`, `topo`, `remove_surface_echo`, `dtype`, `vel`, `elevation`, `first_gate` |
 | `eccopy2d_h` | `min_convective_area`, `n_threads`, `grid`, `dtype` |
 | `eccopy3d` | `height`, `temp`, `terrain_ht`, `n_threads`, `levels`, `dtype`, `return_texture` |
 
