@@ -1,0 +1,200 @@
+/*
+ * EccoPy docs in Ian's "Art glass" design (iancornejo.github.io, precip.science).
+ * The tokens below are a verbatim copy of src/styles/tokens.css in those two
+ * repositories, whose header asks that the copies stay identical; this is a
+ * third copy. Everything after them maps the tokens onto Material for MkDocs.
+ */
+
+/*
+ * Art glass design tokens, v0.1 (S02, 18 Nov 2026)
+ * Shared by iancornejo.github.io and precip-science: keep the two copies identical.
+ * Raw palette first, then role tokens. Components use the role tokens, so a dark
+ * theme later (D08) only has to remap the roles.
+ */
+:root {
+  /* Palette: Art glass */
+  --paper: #f3ecde;
+  --paper-deep: #ede3d1;
+  --paper-light: #f7f2e8;
+  --umber: #2e241d;
+  --umber-muted: #66574a;       /* 5.9:1 on paper */
+  --glass-red: #a3352a;         /* 5.8:1 on paper */
+  --glass-blue: #2f4b9a;        /* 6.9:1 on paper */
+  --glass-ochre: #c98a2e;       /* shapes only (2.6:1 on paper) */
+  --glass-ochre-text: #8a5a1c;  /* ochre for text, 5.0:1 */
+  --glass-green: #3f7f62;       /* shapes only (4.0:1) */
+
+  /* Roles */
+  --color-bg: var(--paper);
+  --color-surface: var(--paper-deep);
+  --color-inset: var(--paper-light);
+  --color-text: var(--umber);
+  --color-text-muted: var(--umber-muted);
+  --color-accent: var(--glass-red);
+  --color-link: var(--glass-blue);
+  --color-focus: var(--glass-blue);
+  --color-rule: rgb(46 36 29 / 0.24);
+  --color-rule-strong: rgb(46 36 29 / 0.38);
+  --color-inverse-bg: var(--umber);
+  --color-inverse-text: var(--paper);
+
+  /* Type: Geom for everything */
+  --font-sans: "Geom", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --text-caps: 0.8125rem;                       /* 13px tracked caps labels */
+  --text-sm: 0.9375rem;                         /* 15px nav, meta, buttons */
+  --text-base: 1.0625rem;                       /* 17px body */
+  --text-lead: 1.3125rem;                       /* 21px lead paragraph, h3 */
+  --text-h2: 1.875rem;                          /* 30px */
+  --text-h1: clamp(2.25rem, 4.2vw, 3.5rem);     /* 36-56px page titles */
+  --text-display: clamp(2.75rem, 7vw, 5.75rem); /* 44-92px name */
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --leading-display: 1;
+  --leading-tight: 1.08;
+  --leading-snug: 1.25;
+  --leading-body: 1.55;
+  --tracking-caps: 0.28em;
+  --tracking-display: -0.01em;
+  --measure: 34em;
+
+  /* Space: 4px steps to 16px, then larger steps */
+  --space-1: 0.25rem;   /* 4 */
+  --space-2: 0.5rem;    /* 8 */
+  --space-3: 0.75rem;   /* 12 */
+  --space-4: 1rem;      /* 16 */
+  --space-5: 1.5rem;    /* 24 */
+  --space-6: 2rem;      /* 32 */
+  --space-7: 2.5rem;    /* 40 */
+  --space-8: 3rem;      /* 48 */
+  --space-9: 3.5rem;    /* 56 */
+  --space-10: 4rem;     /* 64 */
+  --space-11: 4.5rem;   /* 72 */
+
+  /* Layout and lines */
+  --container: 77.5rem;                 /* 1240px */
+  --gutter: clamp(1.25rem, 3vw, 2.5rem);
+  --rule: 1px solid var(--color-rule);
+  --radius: 0;
+  --tap-target: 44px;
+
+  /* ECCO classes for HTML legends: EccoPy's default colors (D09) */
+  --ecco-stratiform: #616bf5;
+  --ecco-mixed: #52c796;
+  --ecco-convective: #ff0000;
+}
+
+
+/* Geom (SIL Open Font License 1.1; OFL.txt beside the files), self-hosted:
+   the same subset as iancornejo.github.io's public/fonts. */
+@font-face {
+  font-family: "Geom";
+  src: url("../fonts/geom-wght.woff2") format("woff2");
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geom";
+  src: url("../fonts/geom-italic-wght.woff2") format("woff2");
+  font-weight: 300 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+/* ---------- Material's variables from the role tokens ---------- */
+:root > * {
+  --md-text-font: "Geom";
+  --md-code-font: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --md-default-bg-color: var(--color-bg);
+  --md-default-fg-color: var(--color-text);
+  --md-default-fg-color--light: var(--color-text-muted);
+  --md-default-fg-color--lighter: rgb(46 36 29 / 0.38);
+  --md-default-fg-color--lightest: rgb(46 36 29 / 0.12);
+
+  --md-primary-fg-color: var(--color-bg);          /* header background: paper, as on the sites */
+  --md-primary-fg-color--light: var(--color-surface);
+  --md-primary-fg-color--dark: var(--color-text);
+  --md-primary-bg-color: var(--color-text);        /* header text: umber */
+  --md-primary-bg-color--light: var(--color-text-muted);
+
+  --md-accent-fg-color: var(--color-accent);
+  --md-accent-fg-color--transparent: rgb(163 53 42 / 0.1);
+  --md-accent-bg-color: var(--paper);
+
+  --md-typeset-color: var(--color-text);
+  --md-typeset-a-color: var(--color-link);
+  --md-code-fg-color: var(--color-text);
+  --md-code-bg-color: var(--color-inset);
+  --md-code-hl-color: rgb(201 138 46 / 0.25);
+
+  --md-footer-fg-color: var(--color-text);
+  --md-footer-fg-color--light: var(--color-text-muted);
+  --md-footer-fg-color--lighter: var(--color-text-muted);
+  --md-footer-bg-color: var(--color-bg);
+  --md-footer-bg-color--dark: var(--color-bg);
+}
+
+::selection { background: rgb(47 75 154 / 0.18); }
+:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }
+
+/* ---------- header: paper, a 1px rule, no shadow ---------- */
+.md-header, .md-header--shadow { box-shadow: none; border-bottom: var(--rule); }
+.md-header__title { font-weight: var(--weight-semibold); }
+.md-header__button.md-logo img, .md-header__button.md-logo svg { height: 1.6rem; width: auto; }
+.md-search__form { border-radius: var(--radius); background: var(--color-surface); }
+.md-search__form:hover { background: var(--paper-light); }
+.md-search__input { color: var(--color-text); }
+.md-search__input::placeholder { color: var(--color-text-muted); }
+.md-search__output, .md-search__scrollwrap { border-radius: var(--radius); }
+
+/* ---------- navigation: tracked caps for sections, red for the current page ---------- */
+.md-nav { font-size: 0.75rem; }
+/* The sites' caps labels (13px, 0.28em) are tightened a little to fit the sidebars. */
+.md-nav__item--section > .md-nav__link, .md-nav--secondary .md-nav__title {
+  font-size: 0.65rem; font-weight: var(--weight-medium);
+  letter-spacing: 0.16em; text-transform: uppercase; color: var(--color-accent);
+}
+.md-nav__item .md-nav__link--active, .md-nav__item .md-nav__link--active code {
+  color: var(--color-accent); text-decoration: underline;
+  text-decoration-thickness: 2px; text-underline-offset: 0.35em;
+}
+.md-nav__link:hover, .md-nav__link:focus { color: var(--color-accent); }
+
+/* ---------- reading ---------- */
+.md-typeset { font-size: 0.85rem; line-height: var(--leading-body); }
+.md-typeset h1, .md-typeset h2, .md-typeset h3, .md-typeset h4 { color: var(--color-text); }
+.md-typeset h1 {
+  font-weight: var(--weight-bold); line-height: var(--leading-tight);
+  letter-spacing: var(--tracking-display);
+}
+.md-typeset h2 { font-weight: var(--weight-semibold); padding-top: var(--space-3); border-top: var(--rule); }
+.md-typeset h3, .md-typeset h4 { font-weight: var(--weight-semibold); }
+.md-typeset a { text-underline-offset: 0.18em; text-decoration-thickness: 1px; }
+.md-typeset a:hover, .md-typeset a:focus { color: var(--color-accent); }
+.md-typeset hr { border-bottom: var(--rule); }
+
+.md-typeset code, .md-typeset pre > code, .md-typeset .highlight, .md-clipboard,
+.md-typeset .admonition, .md-typeset details, .md-typeset table:not([class]),
+.md-typeset kbd { border-radius: var(--radius); }
+.md-typeset pre > code { border: var(--rule); }
+.md-typeset table:not([class]) { border: var(--rule); box-shadow: none; font-size: 0.8rem; }
+.md-typeset table:not([class]) th { background: var(--color-surface); font-weight: var(--weight-semibold); }
+.md-typeset table:not([class]) td { border-top: var(--rule); }
+
+.md-typeset .admonition, .md-typeset details { border-left-width: 3px; box-shadow: none; }
+.md-typeset .admonition.note, .md-typeset details.note { border-color: var(--color-link); }
+.md-typeset .admonition.warning, .md-typeset details.warning { border-color: var(--glass-ochre); }
+
+/* mkdocstrings: signatures and parameter tables in the same type */
+.md-typeset .doc-heading code { font-weight: var(--weight-semibold); }
+.md-typeset .doc-heading { font-weight: var(--weight-semibold); }
+.md-typeset .doc-section-title { font-weight: var(--weight-semibold); }
+
+/* ---------- footer: paper and a rule, as on the sites ---------- */
+.md-footer { border-top: var(--rule); }
+.md-footer-meta { background: var(--color-bg); }
+.md-footer__link:hover, .md-footer-meta a:hover { color: var(--color-accent); }
+.md-copyright { color: var(--color-text-muted); }

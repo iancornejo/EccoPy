@@ -131,6 +131,10 @@ python -m mypy                # settings in pyproject.toml; CI runs this too
 The site (`mkdocs.yml`, `docs/`) is the README, an API reference built
 from the docstrings and the CHANGELOG. `.github/workflows/docs.yml`
 publishes it with GitHub Pages on every push to `main`.
+Its look is Ian's "Art glass" design: `docs/assets/stylesheets/artglass.css`
+starts with a verbatim copy of `src/styles/tokens.css` from
+iancornejo.github.io and precip-science, so a change there should be copied
+here too.
 
 ## Validation harnesses
 

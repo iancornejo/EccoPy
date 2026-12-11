@@ -6,6 +6,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **The documentation site in Ian's "Art glass" design**, the one
+  iancornejo.github.io and precip.science share: their design tokens
+  copied verbatim into `docs/assets/stylesheets/artglass.css` (a third
+  copy to keep in step), the Geom font self-hosted from the same subset
+  (SIL OFL, licence beside it), the radar mark as logo and favicon, a
+  paper header and footer with 1px rules, tracked red caps for section
+  labels and square corners. Parameters render as lists rather than
+  tables, which read better on a phone, and signatures are wrapped by
+  Black (added to the `docs` extra). The site's address,
+  https://iancornejo.github.io/EccoPy/, is in `mkdocs.yml` (`site_url`),
+  the package's links and the README.
 - **`eccopy3d.prepare_grid()`**, as `eccopy2d_h` has: resolve a fixed
   horizontal grid (spacing, texture radius, windows) once and pass it to
   `eccopy3d.run(dbz, coords_z, grid=grid)` for every volume on that grid,

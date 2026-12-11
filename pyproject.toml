@@ -36,7 +36,7 @@ dependencies = [
 plot = ["matplotlib>=3.7"]
 io = ["netCDF4>=1.6"]
 xarray = ["xarray>=2023.1", "netCDF4>=1.6"]
-docs = ["mkdocs>=1.6,<2", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
+docs = ["mkdocs>=1.6,<2", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26", "black"]
 dev = [
     "pytest>=7.4",
     "pytest-cov",
@@ -50,6 +50,7 @@ eccopy = "eccopy.cli:main"
 
 [project.urls]
 Repository = "https://github.com/iancornejo/EccoPy"
+Documentation = "https://iancornejo.github.io/EccoPy/"
 "Algorithm Reference" = "https://doi.org/10.1175/JTECH-D-22-0019.1"
 
 [tool.setuptools.dynamic]
