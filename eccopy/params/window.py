@@ -139,3 +139,57 @@ class WindowSpec:
         if self._is_pixel:
             return f"WindowSpec({self.size})"
         return f"WindowSpec({self.size[0]}, {self.size[1]!r})"
+
+    def __str__(self) -> str:
+        """'7' for a pixel radius, '7 km' / '15 min' for a physical one;
+        WindowSpec.from_string() reads either back."""
+        if self._is_pixel:
+            return str(self.size)
+        return f"{self.size[0]:g} {self.size[1]}"
+
+    # ------------------------------------------------------------------
+    # Round trips (dict / JSON / string)
+    # ------------------------------------------------------------------
+    def to_dict(self) -> dict:
+        """{'pixels': 7} or {'value': 7.0, 'unit': 'km'}."""
+        if self._is_pixel:
+            return {"pixels": int(self.size)}
+        return {"value": float(self.size[0]), "unit": str(self.size[1])}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "WindowSpec":
+        if set(d) == {"pixels"}:
+            return cls(int(d["pixels"]))
+        if set(d) == {"value", "unit"}:
+            return cls((float(d["value"]), str(d["unit"])))
+        raise ValueError(
+            "A WindowSpec dict is {'pixels': n} or {'value': x, 'unit': u}; "
+            f"got keys {sorted(d)}"
+        )
+
+    def to_json(self) -> str:
+        import json
+        return json.dumps(self.to_dict())
+
+    @classmethod
+    def from_json(cls, s: str) -> "WindowSpec":
+        import json
+        return cls.from_dict(json.loads(s))
+
+    @classmethod
+    def from_string(cls, s: str) -> "WindowSpec":
+        """
+        Parse '7' (a pixel radius), '7km', '7 km', '2.5 km', '15min' or
+        '180 s'. A bare number must be a whole number of pixels.
+        """
+        import re
+        m = re.fullmatch(r"\s*([0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?)\s*([A-Za-z]*)\s*", str(s))
+        if not m:
+            raise ValueError(f"Can't read a window from {s!r}; use e.g. '7 km', '15 min' or '5'")
+        number, unit = m.groups()
+        if not unit:
+            value = float(number)
+            if value != int(value):
+                raise ValueError(f"A window without a unit is a pixel radius and must be whole; got {s!r}")
+            return cls(int(value))
+        return cls((float(number), unit))
