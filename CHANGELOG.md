@@ -151,6 +151,23 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   threshold. Nothing changes for float64.
 
 ### Fixed
+- **Disk structuring elements below radius 3 now follow MATLAB.** MATLAB's
+  `strel('disk', r)` does not use its periodic-line approximation below
+  r = 3; it returns the Euclidean disk (r = 1 the 3×3 plus, r = 2 a
+  13-pixel 5×5 disk, r = 0 a single pixel). EccoPy returned a filled
+  (2r−1) square instead (warning that it was unverified): r = 1 gave a
+  single pixel, so `enlarge_mixed` or `enlarge_conv` of 1 did nothing, and
+  r = 0 gave an empty element, so an enlarge of 0 removed every mixed and
+  convective pixel, where MATLAB leaves the mask as is. The shapes follow
+  MATLAB's strel source; the bundled MATLAB exports cover r ≥ 3 only, and
+  `examples/export_disk_strels.m` with `RADII=1,2` would confirm them.
+  Effect, `eccopy2d_v` on the bundled S-Pol RHI / a Cloudnet-like curtain:
+  enlarge 1 changes 11.9% / 9.9% of echo pixels (convective fraction
+  0.333 → 0.409 / 0.438 → 0.535), enlarge 2 changes 6.0% / 3.7%, and
+  enlarge 0 now keeps the 31% / 30% convective echo it used to erase.
+  Radii of 3 and more, including the default enlarge of 5 and every
+  closing radius at those settings, are unchanged.
+  `class_basic_isotropic` keeps its documented enlarge-0 behaviour.
 - `eccopy3d.run()` documented `coords_z`/`coords_y`/`coords_x` as `(Z,)` or
   `(Z, Y, X)`, but full (Z, Y, X) coordinate arrays failed with a
   broadcasting error. Coordinates must be 1-D; anything else now raises a
