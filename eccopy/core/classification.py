@@ -349,7 +349,7 @@ def class_basic_isotropic(conv: np.ndarray,
         result[~np.isnan(conv)] = 1
         return result
 
-    mixed_large = binary_dilation(mask_mixed, structure=_disk(max(enlarge_mixed, 1)))
+    mixed_large = binary_dilation(mask_mixed, structure=_disk(enlarge_mixed))
     mixed_large = _sequential_close(mixed_large, max(enlarge_mixed, 1) * 3)
     mixed_large[np.isnan(conv)] = 0
     mixed_large = binary_fill_holes(mixed_large)
@@ -360,7 +360,7 @@ def class_basic_isotropic(conv: np.ndarray,
     mixed_large = binary_dilation(mixed_large_e, structure=_disk(3))
 
     mask_conv = conv >= mixed_conv
-    conv_large = binary_dilation(mask_conv, structure=_disk(max(enlarge_conv, 1)))
+    conv_large = binary_dilation(mask_conv, structure=_disk(enlarge_conv))
     conv_large = _sequential_close(conv_large, max(enlarge_conv, 1) * 5)
     conv_large[np.isnan(conv)] = 0
     conv_large = binary_fill_holes(conv_large)

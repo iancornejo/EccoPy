@@ -44,18 +44,20 @@ exported MATLAB masks.
 
 Small radii
 -----------
-Only ``r >= 3`` is checked against MATLAB ground truth. ``r`` in {1, 2}
-uses the same closed form (a filled ``(2r-1)`` square) and is flagged
-unverified; ``disk_neighborhood`` warns rather than silently guessing.
-``n = 0`` returns the true Euclidean disk for callers who explicitly want
-it, but ``n = 4`` is the default everywhere in EccoPy because that is what
-ECCO's MATLAB / LROSE path uses and what the validation cases were run
-against.
+Below radius 3 MATLAB's strel does not decompose the disk: it switches to
+``n = 0`` and returns the Euclidean disk ``x^2 + y^2 <= r^2``. So
+``r = 1`` is the 3x3 plus, ``r = 2`` the 13-pixel 5x5 disk and ``r = 0`` a
+single pixel (dilating or closing with it changes nothing), with no
+decomposition. This follows MATLAB's strel source; the bundled exports do
+not cover r < 3 (``examples/export_disk_strels.m`` with ``RADII=1,2``
+would confirm it). ``n = 0`` returns the Euclidean disk at any radius for
+callers who want it, but ``n = 4`` is the default everywhere in EccoPy
+because that is what ECCO's MATLAB / LROSE path uses and what the
+validation cases were run against.
 """
 
 from __future__ import annotations
 
-import warnings
 from typing import List
 
 import numpy as np
@@ -114,8 +116,10 @@ def disk_decomposition(r: int, n: int = 4) -> List[np.ndarray]:
         dropped, since they do not affect any dilation / erosion / close.
     """
     r = int(r)
-    if n == 0:
-        return [disk_neighborhood(r, n=0)]
+    if n == 0 or (n == 4 and 0 <= r < 3):
+        # MATLAB does not decompose below radius 3 (see module docstring);
+        # a single-pixel element is the identity, so it is dropped.
+        return [disk_neighborhood(r, n=0)] if r > 0 else []
     if n != 4:
         raise ValueError(f"disk_decomposition supports n in {{0, 4}}; got n={n}. "
                          "ECCO uses MATLAB's default n=4.")
@@ -136,26 +140,20 @@ def disk_neighborhood(r: int, n: int = 4) -> np.ndarray:
     MATLAB ``strel('disk', r, n).Neighborhood`` as a boolean array.
 
     ``n = 4`` (default) returns the periodic-line octagon, bit-exact to
-    MATLAB. ``n = 0`` returns
-    the true Euclidean disk (``x^2 + y^2 <= r^2``), a ``(2r+1)`` array,
-    for callers who explicitly want the un-approximated shape.
+    MATLAB, for r >= 3 and, as MATLAB does, the Euclidean disk below that.
+    ``n = 0`` returns the true Euclidean disk (``x^2 + y^2 <= r^2``), a
+    ``(2r+1)`` array, at any radius.
     """
     r = int(r)
-    if n == 0:
+    if r < 0:
+        raise ValueError(f"disk radius must be non-negative; got {r}")
+    if n not in (0, 4):
+        raise ValueError(f"disk_neighborhood supports n in {{0, 4}}; got n={n}.")
+    if n == 0 or r < 3:
+        # MATLAB's own rule: no periodic-line approximation below radius 3.
         yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
         return (xx * xx + yy * yy) <= r * r
-    if n != 4:
-        raise ValueError(f"disk_neighborhood supports n in {{0, 4}}; got n={n}.")
-    if r < 3:
-        warnings.warn(
-            f"disk_neighborhood(r={r}, n=4): radii below 3 are not checked "
-            "against MATLAB ground truth; returning the closed-form octagon "
-            "(a filled (2r-1) square for r in {1,2}).",
-            stacklevel=2,
-        )
     A, a, d, B = _disk_params(r)
-    if A < 0:                              # r == 0 -> empty; be defensive
-        return np.zeros((1, 1), dtype=bool)
     yy, xx = np.mgrid[-A:A + 1, -A:A + 1]
     half_width = A - np.maximum(0, np.abs(yy) - (A - B))
     return np.abs(xx) <= half_width

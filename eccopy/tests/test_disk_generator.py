@@ -77,6 +77,16 @@ def test_euclidean_option_differs_from_octagon():
     assert oc.shape == (29, 29)
 
 
-def test_small_radius_warns():
-    with pytest.warns(UserWarning):
-        disk_neighborhood(2, n=4)
+def test_small_radii_are_euclidean_as_in_matlab():
+    # MATLAB's strel does not decompose below radius 3: the Euclidean disk.
+    assert disk_neighborhood(0).tolist() == [[True]]
+    assert disk_neighborhood(1).astype(int).tolist() == [[0, 1, 0], [1, 1, 1], [0, 1, 0]]
+    two = disk_neighborhood(2)
+    assert two.shape == (5, 5) and two.sum() == 13 and not two[0, 1] and two[1, 1]
+    from eccopy.core.disk import disk_decomposition, neighborhood_from_decomposition
+    assert disk_decomposition(0) == []
+    for r in (1, 2):
+        assert len(disk_decomposition(r)) == 1
+        assert np.array_equal(neighborhood_from_decomposition(r), disk_neighborhood(r))
+    with pytest.raises(ValueError):
+        disk_neighborhood(-1)
