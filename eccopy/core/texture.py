@@ -1793,10 +1793,13 @@ def _texture_at_point(dbz_level, iy, ix, jdx, jdy, dxp, dyp, min_valid_dbz,
     Texture at one point from the window (jdx, jdy), or NaN where the 1.0
     cores leave texture missing.
 
-    Line-for-line the per-point body of _compute_texture_one_level_core()
-    (see its docstring for the plane-fit notes): the same gather order,
-    the same sums in the same order, the same clamps. Two differences,
-    neither of which changes a value:
+    The per-point body of _compute_texture_one_level_core() (see its
+    docstring for the plane-fit notes), with its four walks over the
+    window fused into two: the first gathers the valid values and forms
+    the mean and the plane-fit sums, the second removes the plane, clamps
+    and sums the squares. Every sum takes the same terms in the same order
+    as in the 1.0 core, so the result is bit-identical. Two other
+    differences, neither of which changes a value:
       - the plane-fit coordinates are formed here, as jdx*dxp and
         jdy*dyp, instead of being read from a precomputed xx/yy array;
         they are the same products the 1.0 kernel builders formed;
@@ -1807,14 +1810,22 @@ def _texture_at_point(dbz_level, iy, ix, jdx, jdy, dxp, dyp, min_valid_dbz,
     n_kernel = len(jdx)
     count = 0
     sum_dbz = 0.0
+    Sx = 0.0; Sy = 0.0; Sxx = 0.0; Syy = 0.0; Sxy = 0.0
+    Sz = 0.0; Sxz = 0.0; Syz = 0.0
     for k in range(n_kernel):
         v = dbz_level[iy + jdy[k], ix + jdx[k]]
         # Valid exactly where the 1.0 masked copy was not NaN.
         if not (np.isnan(v) or v < min_valid_dbz):
-            vals[count] = v
-            vxx[count] = jdx[k] * dxp
-            vyy[count] = jdy[k] * dyp
-            sum_dbz += v
+            x = jdx[k] * dxp
+            y = jdy[k] * dyp
+            z = v * 1.0
+            vals[count] = z
+            vxx[count] = x
+            vyy[count] = y
+            sum_dbz += z
+            Sx += x; Sy += y
+            Sxx += x * x; Syy += y * y; Sxy += x * y
+            Sz += z; Sxz += x * z; Syz += y * z
             count += 1
 
     if count < min_pts_texture:
@@ -1824,14 +1835,10 @@ def _texture_at_point(dbz_level, iy, ix, jdx, jdy, dxp, dyp, min_valid_dbz,
     if mean_dbz < 1.0:
         mean_dbz = 1.0
 
+    fitted = False
+    aa = 0.0
+    bb = 0.0
     if count >= min_pts_fit:
-        Sx = 0.0; Sy = 0.0; Sxx = 0.0; Syy = 0.0; Sxy = 0.0
-        Sz = 0.0; Sxz = 0.0; Syz = 0.0
-        for i in range(count):
-            x = vxx[i]; y = vyy[i]; z = vals[i]
-            Sx += x; Sy += y
-            Sxx += x * x; Syy += y * y; Sxy += x * y
-            Sz += z; Sxz += x * z; Syz += y * z
         n = float(count)
 
         m00 = Sxx; m01 = Sxy; m02 = Sx
@@ -1850,15 +1857,17 @@ def _texture_at_point(dbz_level, iy, ix, jdx, jdy, dxp, dyp, min_valid_dbz,
             bb = (m00 * (b1 * m22 - m12 * b2)
                   - b0 * (m10 * m22 - m12 * m20)
                   + m02 * (m10 * b2 - b1 * m20)) / det
-            for i in range(count):
-                vals[i] -= aa * vxx[i] + bb * vyy[i]
+            fitted = True
         # else: singular system - skip detrending, as in 1.0.
 
     sum_sq = 0.0
     sum_sq2 = 0.0
     nn = 0.0
     for i in range(count):
-        val = vals[i] - base_dbz
+        w = vals[i]
+        if fitted:
+            w -= aa * vxx[i] + bb * vyy[i]
+        val = w - base_dbz
         if val < 1.0:
             val = 1.0
         dbz_sq = val * val

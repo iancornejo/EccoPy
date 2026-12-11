@@ -118,6 +118,37 @@ def _label_primary(active: np.ndarray, min_overlap: int):
     return interval_labels(active, min_overlap)
 
 
+def _active_bbox(active: np.ndarray):
+    """The smallest box holding every set voxel, as a tuple of slices, or
+    None if none is set. Labelling only this box keeps the int32 label
+    array (the largest allocation in clumping) to where convection is."""
+    zy = active.any(axis=2)                      # (Z, Y)
+    z_any = zy.any(axis=1)
+    if not z_any.any():
+        return None
+    y_any = zy.any(axis=0)
+    x_any = active.any(axis=(0, 1))
+    box = []
+    for a in (z_any, y_any, x_any):
+        idx = np.flatnonzero(a)
+        box.append(slice(int(idx[0]), int(idx[-1]) + 1))
+    return tuple(box)
+
+
+def _cropped(active: np.ndarray, crop) -> np.ndarray:
+    """`active` within `crop`: the array itself when the box is the whole
+    volume, else a contiguous copy, so labelling never copies the full
+    mask a second time."""
+    if all(c.start == 0 and c.stop == n for c, n in zip(crop, active.shape)):
+        return active
+    return np.ascontiguousarray(active[crop])
+
+
+def _shift(crop, lbox):
+    """A box found within `crop`, in the full volume's indices."""
+    return tuple(slice(c.start + l.start, c.start + l.stop) for c, l in zip(crop, lbox))
+
+
 def find_clumps_3d(convectivity: np.ndarray,
                    spacing: Optional[np.ndarray],
                    min_conv: float,
@@ -254,17 +285,21 @@ def find_clumps_3d(convectivity: np.ndarray,
     # Fallback: no dual thresholds -- single-stage labeling at min_conv,
     # straight volume filter. Matches loadClumpVector's non-dual branch.
     # ------------------------------------------------------------
+    crop = _active_bbox(active)
+    if crop is None:
+        return []
     if not use_dual_thresholds:
+        active = _cropped(active, crop)
         labeled, n_clumps = _label_primary(active, min_overlap)
         del active
         if n_clumps == 0:
             return []
         bboxes = find_objects(labeled, max_label=n_clumps)
         clumps = []
-        for cid, bbox in enumerate(bboxes, start=1):
-            if bbox is None:
+        for cid, lbox in enumerate(bboxes, start=1):
+            if lbox is None:
                 continue
-            clump = _geom_for_mask(labeled[bbox] == cid, bbox)
+            clump = _geom_for_mask(labeled[lbox] == cid, _shift(crop, lbox))
             if clump['volume_km3'] >= min_vol_km3:
                 clumps.append(clump)
         return clumps
@@ -277,6 +312,9 @@ def find_clumps_3d(convectivity: np.ndarray,
             "dx_km, dy_km, and dz0_km are required when use_dual_thresholds=True"
         )
 
+    # Labelled within the box that holds all convective voxels only: the
+    # same clumps, numbered in the same order, as labelling the volume.
+    active = _cropped(active, crop)
     labeled_primary, n_primary = _label_primary(active, min_overlap)
     del active
     if n_primary == 0:
@@ -285,11 +323,12 @@ def find_clumps_3d(convectivity: np.ndarray,
     bboxes = find_objects(labeled_primary, max_label=n_primary)
 
     clumps: List[dict] = []
-    for cid, bbox in enumerate(bboxes, start=1):
-        if bbox is None:
+    for cid, lbox in enumerate(bboxes, start=1):
+        if lbox is None:
             continue
 
-        primary_mask = labeled_primary[bbox] == cid
+        bbox = _shift(crop, lbox)
+        primary_mask = labeled_primary[lbox] == cid
         local_conv = convectivity[bbox]
 
         primary_vol = float(np.sum(_masked_spacing(bbox, primary_mask) ** 3))

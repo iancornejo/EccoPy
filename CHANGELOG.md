@@ -155,6 +155,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `broadcast_temp_field(..., copy=False)` returns a read-only view.
 
 ### Changed
+- **Faster texture for `eccopy2d_h` and `eccopy3d`, bit-identical.** The
+  per-point texture walks its window twice instead of four times (gather
+  with the mean and plane-fit sums, then detrend with the sum of squares);
+  every sum keeps its terms and order, so all 97 captured arrays still
+  match 1.1.0 exactly, in float64 and float32. About 8% faster on a
+  33-level 700 × 1000 volume (3.0 s to 2.8 s).
+- **`eccopy3d` labels convective clumps only inside the box that holds
+  convection.** The int32 label array was the largest allocation in
+  clumping; on the sparse MRMS-like case peak memory falls from 10.4 to
+  9.5 bytes per voxel. Same clumps in the same order (bit-identical).
 - **`eccopy3d` holds about a third of the memory, with bit-identical
   results.** float32 reflectivity is used as is (no float64 copy). Cell
   volumes for clumping are formed from the 1-D axis spacing for clump
