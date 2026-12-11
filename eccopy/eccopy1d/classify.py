@@ -80,7 +80,8 @@ from typing import Optional, Union
 import numpy as np
 
 from ..core.coords import resolve_spacing
-from ..core.texture import refl_texture_1d, refl_texture_1d_with_fit
+from ..core.texture import (refl_texture_1d, refl_texture_1d_with_fit,
+                            _as_float_array, _resolve_dtype)
 from ..core.convectivity import texture_to_convectivity_linear
 from ..core.classification import class_basic, filter_short_convective_runs_1d
 from ..params.window import WindowSpec
@@ -127,7 +128,8 @@ def run(dbz: Union[np.ndarray, list],
         class_params: Optional[ClassificationParams] = None,
         min_convective_length: Optional[Union[WindowSpec, int]] = None,
         kernel_mode: str = "uniform",
-        return_intermediates: bool = False) -> Result1D:
+        return_intermediates: bool = False,
+        dtype=np.float64) -> Result1D:
     """
     Run EccoPy-1D: texture → convectivity → basic classification.
 
@@ -185,12 +187,18 @@ def run(dbz: Union[np.ndarray, list],
         statistic - see core.texture.refl_texture_1d_with_fit()). Costs
         a little extra Numba compute but no extra passes over the data;
         default False leaves both fields as None.
+    dtype : {np.float64, np.float32}, default np.float64
+        Floating type of echo_type, convectivity and texture. As in
+        eccopy2d_v, the fill and every texture sum stay float64 and both
+        thresholds are compared in float64, so only the rounding of each
+        stored value changes.
 
     Returns
     -------
     Result1D
     """
-    dbz = np.asarray(dbz, dtype=float)
+    dbz = _as_float_array(dbz)
+    out_dtype = _resolve_dtype(dtype)
     if dbz.ndim != 1:
         raise ValueError(f"eccopy1d expects a 1-D dbz array; got shape {dbz.shape}")
 
@@ -225,10 +233,11 @@ def run(dbz: Union[np.ndarray, list],
             dbz, window, spacing=spacing_for_window, dbz_base=tp.dbz_base,
             min_valid_dbz=min_valid, kernel_mode=kernel_mode,
         )
+        texture = texture.astype(out_dtype, copy=False)
     else:
         texture = refl_texture_1d(
             dbz, window, spacing=spacing_for_window, dbz_base=tp.dbz_base,
-            min_valid_dbz=min_valid, kernel_mode=kernel_mode,
+            min_valid_dbz=min_valid, kernel_mode=kernel_mode, dtype=out_dtype,
         )
 
     # 2. Convectivity
@@ -249,6 +258,7 @@ def run(dbz: Union[np.ndarray, list],
         strat_mixed=cp.max_convectivity_for_stratiform,
         mixed_conv=cp.min_convectivity_for_convective,
         melt=None, enlarge_mixed=cp.enlarge_mixed, enlarge_conv=cp.enlarge_conv,
+        dtype=out_dtype,
     )[0]
 
     # 4. Optional minimum-convective-length clump filter (1-D-specific;

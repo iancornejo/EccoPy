@@ -69,7 +69,8 @@ from typing import Optional, Union
 import numpy as np
 
 from ..core.coords import resolve_spacing
-from ..core.texture import refl_texture_1d, refl_texture_1d_with_fit
+from ..core.texture import (refl_texture_1d, refl_texture_1d_with_fit,
+                            _as_float_array, _resolve_dtype)
 from ..core.convectivity import texture_to_convectivity_linear
 from ..core.classification import class_basic, class_sub_2d
 from ..core.temperature import broadcast_temp_field
@@ -102,7 +103,8 @@ def run(dbz: Union[np.ndarray, list],
         class_params: Optional[ClassificationParams] = None,
         kernel_mode: str = "uniform",
         remove_surface_echo: bool = False,
-        return_intermediates: bool = False) -> Result2DV:
+        return_intermediates: bool = False,
+        dtype=np.float64) -> Result2DV:
     """
     Run EccoPy-2D-V: texture -> convectivity -> classification.
 
@@ -166,15 +168,23 @@ def run(dbz: Union[np.ndarray, list],
     return_intermediates : bool
         Also attach `fitted_dbz`, `detrended_dbz` and `echo_basic` to the
         result. Default False leaves them None.
+    dtype : {np.float64, np.float32}, default np.float64
+        Floating type of echo_type, convectivity and texture. np.float32
+        halves their memory. The fill and every texture sum stay float64
+        and every threshold is compared in float64, so only the rounding
+        of each stored value changes: an echo type can differ from
+        float64 only where convectivity sits within float32 rounding
+        (~3e-8) of a threshold. float32 `dbz` is used as is either way.
 
     Returns
     -------
     Result2DV
     """
-    dbz = np.asarray(dbz, dtype=float)
+    dbz = _as_float_array(dbz)
     if dbz.ndim != 2:
         raise ValueError(f"eccopy2d_v expects a 2-D (Z, X) dbz array; got shape {dbz.shape}")
     nz, nx = dbz.shape
+    out_dtype = _resolve_dtype(dtype)
 
     tp = texture_params or TextureParams()
     cp = class_params   or ClassificationParams()
@@ -191,11 +201,11 @@ def run(dbz: Union[np.ndarray, list],
             f"coords_z shape {coords_z.shape} must be (Z,) or (Z, X) = {(nz, nx)}"
         )
 
+    sp_x_1d = None
     if coords_x.ndim == 1:
         if coords_x.shape[0] != nx:
             raise ValueError(f"coords_x length {coords_x.shape[0]} != X={nx}")
         sp_x_1d = resolve_spacing(coords_x, axis=0, mode=coord_mode)
-        sp_x = np.broadcast_to(sp_x_1d[np.newaxis, :], (nz, nx)).copy()
     else:
         sp_x = resolve_spacing(coords_x, axis=1, mode=coord_mode)
 
@@ -212,14 +222,17 @@ def run(dbz: Union[np.ndarray, list],
         # np.where returns a new array; the caller's dbz is not mutated.
         dbz = np.where(alt_km < (cp.surf_alt_lim / 1000.0), np.nan, dbz)
 
-    # Texture slides along X, so the window resolves against sp_x.
-    if isinstance(window, WindowSpec) and not window.is_pixel:
-        if window.base_kind == "length_m":
-            sp_x_for_window = sp_x * 1000.0
-        else:
-            sp_x_for_window = sp_x
+    # Texture slides along X, so the window resolves against the X
+    # spacing. 1-D coords_x stays 1-D (km -> m is the same per-element
+    # product), shared by every row as a broadcast view rather than a
+    # full (Z, X) copy.
+    to_base = (1000.0 if isinstance(window, WindowSpec) and not window.is_pixel
+               and window.base_kind == "length_m" else None)
+    if sp_x_1d is not None:
+        sp_x_1d_base = sp_x_1d * to_base if to_base is not None else sp_x_1d
+        sp_x_for_window = np.broadcast_to(sp_x_1d_base[np.newaxis, :], (nz, nx))
     else:
-        sp_x_for_window = sp_x
+        sp_x_for_window = sp_x * to_base if to_base is not None else sp_x
 
     # 1. Texture - f_reflTexture.m, sliding along the last axis.
     # min_valid_dbz resolves to no gating here: it ports a
@@ -233,10 +246,11 @@ def run(dbz: Union[np.ndarray, list],
             dbz, window, spacing=sp_x_for_window, dbz_base=tp.dbz_base,
             min_valid_dbz=min_valid, kernel_mode=kernel_mode,
         )
+        texture = texture.astype(out_dtype, copy=False)
     else:
         texture = refl_texture_1d(
             dbz, window, spacing=sp_x_for_window, dbz_base=tp.dbz_base,
-            min_valid_dbz=min_valid, kernel_mode=kernel_mode,
+            min_valid_dbz=min_valid, kernel_mode=kernel_mode, dtype=out_dtype,
         )
 
     # 2. Convectivity
@@ -249,7 +263,9 @@ def run(dbz: Union[np.ndarray, list],
     # Melt broadcasts like temp: a full field or a (Z,) profile. It is
     # taken as given - melt is never derived from temp here. Use
     # core.temperature.melt_layer_from_temp() to build one.
-    melt_arr = broadcast_temp_field(melt, dbz.shape) if melt is not None else None
+    # Read only by class_basic, and copied by class_sub_2d before it is
+    # modified, so a profile stays a broadcast view here.
+    melt_arr = broadcast_temp_field(melt, dbz.shape, copy=False) if melt is not None else None
 
     # 3. Basic classification - f_classBasic.m. Passing melt enables its
     # rain-below-melting-layer correction.
@@ -258,6 +274,7 @@ def run(dbz: Union[np.ndarray, list],
         strat_mixed=cp.max_convectivity_for_stratiform,
         mixed_conv=cp.min_convectivity_for_convective,
         melt=melt_arr, enlarge_mixed=cp.enlarge_mixed, enlarge_conv=cp.enlarge_conv,
+        dtype=out_dtype,
     )
 
     # Sub-classification needs all three inputs; a partial subset returns
@@ -271,8 +288,11 @@ def run(dbz: Union[np.ndarray, list],
     # class_sub_2d does too. EccoPy's public contract is km; convert once
     # here, at the boundary.
     height_arr = np.asarray(height, dtype=float) * 1000.0
-    topo_arr = np.asarray(topo, dtype=float) * 1000.0 if topo is not None else np.zeros((nz, nx))
-    temp_arr = broadcast_temp_field(temp, dbz.shape)
+    # No topo is a scalar 0 broadcast by class_sub_2d: height - 0 gives the
+    # same values as subtracting a full array of zeros.
+    topo_arr = np.asarray(topo, dtype=float) * 1000.0 if topo is not None else 0.0
+    # class_sub_2d copies temp before clamping it, so a view is enough.
+    temp_arr = broadcast_temp_field(temp, dbz.shape, copy=False)
 
     echo_sub = class_sub_2d(
         echo_basic,
@@ -281,6 +301,7 @@ def run(dbz: Union[np.ndarray, list],
         melt=melt_arr,
         temp=temp_arr,
         surf_alt_lim=cp.surf_alt_lim,
+        dtype=out_dtype,
     )
 
     return Result2DV(echo_type=echo_sub, convectivity=conv, texture=texture,

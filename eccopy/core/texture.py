@@ -86,6 +86,103 @@ def _radius_field_along_axis(window: Union[WindowSpec, int],
     return window.pixel_radius_field(spacing)
 
 
+def _fillmissing_rows_inplace(padded: np.ndarray) -> None:
+    """
+    _fillmissing_linear(padded, axis=1) for a 2-D float64 array, written
+    into `padded` itself instead of a moved copy: the same np.interp per
+    row, so the same values, without a second full-size array.
+    """
+    x = np.arange(padded.shape[1], dtype=float)
+    for i in range(padded.shape[0]):
+        row = padded[i]
+        nans = np.isnan(row)
+        if nans.all() or not nans.any():
+            continue
+        good = ~nans
+        row[:] = np.interp(x, x[good], row[good])
+
+
+def _pad_rows_float64(flat: np.ndarray, pad: int) -> np.ndarray:
+    """
+    `flat` (nRows, n) padded with `pad` NaN columns on each side, always
+    as a new float64 array. Equivalent to np.pad(..., constant_values=NaN)
+    for float64 input; float32 input is promoted exactly, so the linear
+    fill that follows runs in float64 whatever the input dtype, as it did
+    when 1.1 converted the whole input to float64 first.
+    """
+    n_rows, n = flat.shape
+    padded = np.full((n_rows, n + 2 * pad), np.nan)
+    padded[:, pad:pad + n] = flat
+    return padded
+
+
+def _resolve_radius_rows_1d(window: WindowSpec,
+                            spacing: Optional[np.ndarray],
+                            nRows: int, n: int,
+                            kernel_mode: str) -> np.ndarray:
+    """
+    Per-point window radii for refl_texture_1d(), as an int array of shape
+    (1, n) when every row shares them, else (nRows, n).
+
+    "uniform": one radius from the median of the (validated/broadcast)
+    spacing, matching refl_texture_2d's "one kernel for the whole domain"
+    convention. "varying": WindowSpec.pixel_radius_field() elementwise, so
+    each point gets the radius of its own spacing; a spacing shared by
+    every row (1-D, a single row, or a broadcast view) is resolved once.
+    The radii are the same integers 1.1 resolved over the full array.
+    """
+    if window.is_pixel:
+        return np.full((1, n), int(window.size), dtype=int)
+    if spacing is None:
+        raise ValueError(
+            "A physical-unit WindowSpec requires a spacing array; "
+            "got spacing=None. Pass an integer pixel radius instead, "
+            "or provide a spacing array."
+        )
+    spacing = np.asarray(spacing, dtype=float)
+    if spacing.ndim == 1:
+        if spacing.shape[0] != n:
+            raise ValueError(
+                f"spacing array length ({spacing.shape[0]}) along the "
+                f"texture axis must match the data length ({n})."
+            )
+        spacing_rows = np.broadcast_to(spacing, (nRows, n))
+    else:
+        if spacing.shape[-1] != n:
+            raise ValueError(
+                f"spacing array's last-axis length ({spacing.shape[-1]}) "
+                f"must match the data length ({n})."
+            )
+        spacing_rows = spacing.reshape(-1, n)
+        if spacing_rows.shape[0] == 1:
+            spacing_rows = np.broadcast_to(spacing_rows, (nRows, n))
+        elif spacing_rows.shape[0] != nRows:
+            raise ValueError(
+                f"spacing has {spacing_rows.shape[0]} row(s) after "
+                f"flattening its leading dimensions, but dbz has "
+                f"{nRows} row(s) after the same flattening; spacing "
+                f"must have either 1 row (shared across every row) or "
+                f"exactly {nRows} rows (one genuine spacing profile "
+                f"per row) -- anything else is ambiguous, so this "
+                f"raises rather than guessing which row(s) to use."
+            )
+
+    if kernel_mode == "uniform":
+        # ONE representative radius for the whole array -- the global
+        # median across every row and column of the spacing. A broadcast
+        # (stride-0) axis repeats values without changing their median.
+        median_spacing = np.array(_nanmedian_all(spacing_rows))
+        r = int(window.pixel_radius_field(median_spacing))
+        return np.full((1, n), r, dtype=int)
+
+    if nRows == 1 or spacing_rows.strides[0] == 0:
+        return window.pixel_radius_field(spacing_rows[:1])
+    radius_rows = window.pixel_radius_field(spacing_rows)
+    if np.all(radius_rows == radius_rows[0]):
+        return radius_rows[:1]
+    return radius_rows
+
+
 @njit(cache=True)
 def _sliding_texture_core(data_padded: np.ndarray,
                            radius_field: np.ndarray,
@@ -93,7 +190,27 @@ def _sliding_texture_core(data_padded: np.ndarray,
                            nRows: int,
                            nCols: int) -> np.ndarray:
     """
-    Core 1-D detrend + texture loop with a PER-POINT window radius.
+    _sliding_texture_core_into() with a new float64 output array: the
+    validated 1-D core, kept under its original signature for the
+    cross-validation tests and any direct callers.
+    """
+    texture = np.full((nRows, nCols), np.nan)
+    _sliding_texture_core_into(data_padded, radius_field, pad, nRows, nCols, texture)
+    return texture
+
+
+@njit(cache=True)
+def _sliding_texture_core_into(data_padded: np.ndarray,
+                                radius_field: np.ndarray,
+                                pad: int,
+                                nRows: int,
+                                nCols: int,
+                                texture: np.ndarray) -> None:
+    """
+    Core 1-D detrend + texture loop with a PER-POINT window radius,
+    writing into `texture` (nRows, nCols), which must be NaN-filled.
+    Every sum is float64; a float32 `texture` only rounds each stored
+    result, exactly as casting a float64 result would.
 
     Replicates MATLAB f_reflTexture.m exactly at each point:
       - 1-D linear detrend per window
@@ -119,8 +236,6 @@ def _sliding_texture_core(data_padded: np.ndarray,
     drop-rather-than-substitute behaviour), with a running valid-count
     used as the divisor in place of the window width.
     """
-    texture = np.full((nRows, nCols), np.nan)
-
     for ii in range(nCols):
         r = int(radius_field[ii])
         if r < 1:
@@ -214,8 +329,6 @@ def _sliding_texture_core(data_padded: np.ndarray,
                 texture[row, ii] = np.sqrt(np.sqrt(var))
             # else: leave as NaN (matches np.nanstd on an all-NaN slice)
 
-    return texture
-
 
 # ---------------------------------------------------------------------------
 # Public 1-D sliding-window texture (used by EccoPy-1D and EccoPy-2D)
@@ -226,7 +339,8 @@ def refl_texture_1d(dbz: np.ndarray,
                     spacing: Optional[np.ndarray] = None,
                     dbz_base: float = 0.0,
                     min_valid_dbz: float = -np.inf,
-                    kernel_mode: str = "uniform") -> np.ndarray:
+                    kernel_mode: str = "uniform",
+                    dtype=np.float64) -> np.ndarray:
     """
     Sliding 1-D reflectivity texture along the last axis.
 
@@ -276,6 +390,12 @@ def refl_texture_1d(dbz: np.ndarray,
             multi-row input, every row) from its own local spacing. Not
             validated against any ground truth in configurations where
             it differs from "uniform" - see docstring above.
+    dtype : {np.float64, np.float32}
+        Floating type of the returned texture. float32 halves its memory
+        and changes only the rounding of each stored value: the fill and
+        every sum stay float64. float32 `dbz` is promoted exactly rather
+        than copied up front, so it gives the same result as passing the
+        same values as float64.
 
     Returns
     -------
@@ -285,8 +405,9 @@ def refl_texture_1d(dbz: np.ndarray,
         raise ValueError(
             f"kernel_mode must be 'uniform' or 'varying', got {kernel_mode!r}"
         )
+    out_dtype = _resolve_dtype(dtype)
 
-    dbz = np.asarray(dbz, dtype=float)
+    dbz = _as_float_array(dbz)
     # Null out dbz below min_valid_dbz BEFORE any downstream computation,
     # mirroring refl_texture_2d(). Sub-threshold values left in place would
     # otherwise participate as valid neighbours in the window statistic and
@@ -299,7 +420,9 @@ def refl_texture_1d(dbz: np.ndarray,
     # that output by ~13%. Callers that want the C++ behaviour set it
     # explicitly. See TextureParams.min_valid_dbz.
     if min_valid_dbz > -np.inf:
-        dbz = np.where(dbz < min_valid_dbz, np.nan, dbz)
+        # Compared in float64 (a float64 scalar promotes float32 input
+        # exactly), as when the input was converted to float64 first.
+        dbz = np.where(dbz < np.float64(min_valid_dbz), np.nan, dbz)
 
     orig_shape = dbz.shape
     n = orig_shape[-1]
@@ -310,90 +433,27 @@ def refl_texture_1d(dbz: np.ndarray,
     flat = dbz.reshape(-1, n)
     nRows = flat.shape[0]
 
-    # Resolve a radius field, shape (nRows, n) -- per-point/per-row in
-    # kernel_mode="varying", or a single global value broadcast to that
-    # same shape in kernel_mode="uniform" (see docstring above).
-    if window.is_pixel:
-        radius_field_2d = np.full((nRows, n), int(window.size), dtype=int)
+    radius_rows = _resolve_radius_rows_1d(window, spacing, nRows, n, kernel_mode)
+    pad = int(radius_rows.max()) if radius_rows.size else 0
+
+    # The fill and every sum run in float64 whatever the input dtype: the
+    # padded copy is float64, filled and shifted by dbz_base in place.
+    padded = _pad_rows_float64(flat, pad)
+    _fillmissing_rows_inplace(padded)
+    padded -= dbz_base
+
+    # _sliding_texture_core_into (the validated, Numba-JIT'd core loop)
+    # takes ONE radius field shared by every row in a single call. That
+    # is the common case (kernel_mode="uniform", a pixel window, or a
+    # spacing shared by every row); only genuinely row-varying radii pay
+    # for a per-row Python loop.
+    texture = np.full((nRows, n), np.nan, dtype=out_dtype)
+    if radius_rows.shape[0] == 1:
+        _sliding_texture_core_into(padded, radius_rows[0], pad, nRows, n, texture)
     else:
-        if spacing is None:
-            raise ValueError(
-                "A physical-unit WindowSpec requires a spacing array; "
-                "got spacing=None. Pass an integer pixel radius instead, "
-                "or provide a spacing array."
-            )
-        spacing = np.asarray(spacing, dtype=float)
-        if spacing.ndim == 1:
-            if spacing.shape[0] != n:
-                raise ValueError(
-                    f"spacing array length ({spacing.shape[0]}) along the "
-                    f"texture axis must match the data length ({n})."
-                )
-            spacing_rows = np.broadcast_to(spacing, (nRows, n))
-        else:
-            if spacing.shape[-1] != n:
-                raise ValueError(
-                    f"spacing array's last-axis length ({spacing.shape[-1]}) "
-                    f"must match the data length ({n})."
-                )
-            spacing_rows = spacing.reshape(-1, n)
-            if spacing_rows.shape[0] == 1:
-                spacing_rows = np.broadcast_to(spacing_rows, (nRows, n))
-            elif spacing_rows.shape[0] != nRows:
-                raise ValueError(
-                    f"spacing has {spacing_rows.shape[0]} row(s) after "
-                    f"flattening its leading dimensions, but dbz has "
-                    f"{nRows} row(s) after the same flattening; spacing "
-                    f"must have either 1 row (shared across every row) or "
-                    f"exactly {nRows} rows (one genuine spacing profile "
-                    f"per row) -- anything else is ambiguous, so this "
-                    f"raises rather than guessing which row(s) to use."
-                )
-
-        if kernel_mode == "uniform":
-            # ONE representative radius for the whole array -- the
-            # global median across every row and column of the
-            # (validated/broadcast) spacing, matching refl_texture_2d's
-            # "one kernel for the whole domain" convention exactly.
-            median_spacing = np.array(float(np.nanmedian(spacing_rows)))
-            r = int(window.pixel_radius_field(median_spacing))
-            radius_field_2d = np.full((nRows, n), r, dtype=int)
-        else:
-            # WindowSpec.pixel_radius_field is elementwise, so it
-            # resolves the WHOLE (nRows, n) spacing array to a (nRows, n)
-            # radius field in one call -- each row/point gets its OWN
-            # radius, resolved from its OWN spacing.
-            radius_field_2d = window.pixel_radius_field(spacing_rows)
-
-    pad = int(radius_field_2d.max()) if radius_field_2d.size else 0
-
-    if pad > 0:
-        padded = np.pad(flat, ((0, 0), (pad, pad)), mode="constant",
-                        constant_values=np.nan)
-    else:
-        padded = flat.copy()
-
-    padded = _fillmissing_linear(padded, axis=1)
-    padded = padded - dbz_base
-
-    # _sliding_texture_core (the validated, Numba-JIT'd core loop) takes
-    # ONE radius_field shared by every row in a single call -- rather
-    # than changing that core's signature (and re-validating it against
-    # test_numba_cross_validation.py's frozen reference), row-batch here:
-    # the common case (every row resolved to the SAME radius field --
-    # always true in kernel_mode="uniform", and also true in "varying"
-    # whenever spacing happens to be uniform across rows, or window is a
-    # bare pixel radius) stays on the original single, fast call; only
-    # genuinely row-varying resolved radii pay for a per-row Python loop.
-    if nRows <= 1 or np.all(radius_field_2d == radius_field_2d[0]):
-        texture = _sliding_texture_core(padded, radius_field_2d[0], pad, nRows, n)
-    else:
-        texture = np.full((nRows, n), np.nan)
         for row in range(nRows):
-            texture[row:row + 1] = _sliding_texture_core(
-                padded[row:row + 1], radius_field_2d[row], pad, 1, n
-
-            )
+            _sliding_texture_core_into(padded[row:row + 1], radius_rows[row],
+                                       pad, 1, n, texture[row:row + 1])
 
     texture[np.isnan(flat)] = np.nan
 
@@ -542,20 +602,10 @@ def refl_texture_1d_with_fit(dbz: np.ndarray,
             f"kernel_mode must be 'uniform' or 'varying', got {kernel_mode!r}"
         )
 
-    dbz = np.asarray(dbz, dtype=float)
-    # Null out dbz below min_valid_dbz BEFORE any downstream computation,
-    # mirroring refl_texture_2d(). Sub-threshold values left in place would
-    # otherwise participate as valid neighbours in the window statistic and
-    # inflate texture near the edges of valid-data regions.
-    #
-    # The default is -inf (no gating), NOT 0.0 as in the 2-D/3-D path:
-    # min_valid_dbz ports ConvStratFinder::computeEchoType()'s prefilter,
-    # which has no analog in f_reflTexture.m. EccoPy-2D-V agrees with real
-    # MATLAB ECCO-V output at 99.4-100% without it; gating at 0 dBZ moves
-    # that output by ~13%. Callers that want the C++ behaviour set it
-    # explicitly. See TextureParams.min_valid_dbz.
+    dbz = _as_float_array(dbz)
+    # Same gating as refl_texture_1d (see there), compared in float64.
     if min_valid_dbz > -np.inf:
-        dbz = np.where(dbz < min_valid_dbz, np.nan, dbz)
+        dbz = np.where(dbz < np.float64(min_valid_dbz), np.nan, dbz)
 
     orig_shape = dbz.shape
     n = orig_shape[-1]
@@ -566,62 +616,15 @@ def refl_texture_1d_with_fit(dbz: np.ndarray,
     flat = dbz.reshape(-1, n)
     nRows = flat.shape[0]
 
-    if window.is_pixel:
-        radius_field_2d = np.full((nRows, n), int(window.size), dtype=int)
-    else:
-        if spacing is None:
-            raise ValueError(
-                "A physical-unit WindowSpec requires a spacing array; "
-                "got spacing=None. Pass an integer pixel radius instead, "
-                "or provide a spacing array."
-            )
-        spacing = np.asarray(spacing, dtype=float)
-        if spacing.ndim == 1:
-            if spacing.shape[0] != n:
-                raise ValueError(
-                    f"spacing array length ({spacing.shape[0]}) along the "
-                    f"texture axis must match the data length ({n})."
-                )
-            spacing_rows = np.broadcast_to(spacing, (nRows, n))
-        else:
-            if spacing.shape[-1] != n:
-                raise ValueError(
-                    f"spacing array's last-axis length ({spacing.shape[-1]}) "
-                    f"must match the data length ({n})."
-                )
-            spacing_rows = spacing.reshape(-1, n)
-            if spacing_rows.shape[0] == 1:
-                spacing_rows = np.broadcast_to(spacing_rows, (nRows, n))
-            elif spacing_rows.shape[0] != nRows:
-                raise ValueError(
-                    f"spacing has {spacing_rows.shape[0]} row(s) after "
-                    f"flattening its leading dimensions, but dbz has "
-                    f"{nRows} row(s) after the same flattening; spacing "
-                    f"must have either 1 row (shared across every row) or "
-                    f"exactly {nRows} rows (one genuine spacing profile "
-                    f"per row) -- anything else is ambiguous, so this "
-                    f"raises rather than guessing which row(s) to use."
-                )
+    radius_rows = _resolve_radius_rows_1d(window, spacing, nRows, n, kernel_mode)
+    pad = int(radius_rows.max()) if radius_rows.size else 0
 
-        if kernel_mode == "uniform":
-            median_spacing = np.array(float(np.nanmedian(spacing_rows)))
-            r = int(window.pixel_radius_field(median_spacing))
-            radius_field_2d = np.full((nRows, n), r, dtype=int)
-        else:
-            radius_field_2d = window.pixel_radius_field(spacing_rows)
+    padded = _pad_rows_float64(flat, pad)
+    _fillmissing_rows_inplace(padded)
+    padded -= dbz_base
+    radius_field_2d = radius_rows
 
-    pad = int(radius_field_2d.max()) if radius_field_2d.size else 0
-
-    if pad > 0:
-        padded = np.pad(flat, ((0, 0), (pad, pad)), mode="constant",
-                        constant_values=np.nan)
-    else:
-        padded = flat.copy()
-
-    padded = _fillmissing_linear(padded, axis=1)
-    padded = padded - dbz_base
-
-    if nRows <= 1 or np.all(radius_field_2d == radius_field_2d[0]):
+    if radius_field_2d.shape[0] == 1:
         texture, fitted, detrended = _sliding_texture_core_with_fit(
             padded, radius_field_2d[0], pad, nRows, n)
     else:

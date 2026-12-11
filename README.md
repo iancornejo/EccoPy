@@ -293,10 +293,10 @@ Every module takes `window`, `coord_mode`, `kernel_mode` and
 
 | Module | Additional arguments |
 |---|---|
-| `eccopy1d` | `min_convective_length` |
-| `eccopy2d_v` | `height`, `melt`, `temp`, `topo`, `remove_surface_echo` |
+| `eccopy1d` | `min_convective_length`, `dtype` |
+| `eccopy2d_v` | `height`, `melt`, `temp`, `topo`, `remove_surface_echo`, `dtype` |
 | `eccopy2d_h` | `min_convective_area`, `n_threads`, `grid`, `dtype` |
-| `eccopy3d` | `height`, `temp`, `terrain_ht`, `n_threads`, `levels` |
+| `eccopy3d` | `height`, `temp`, `terrain_ht`, `n_threads`, `levels`, `dtype`, `return_texture` |
 
 ## Performance
 
@@ -323,12 +323,24 @@ On the full MRMS CONUS grid at 7 % echo cover, `eccopy2d_h.run()` takes
 5.3 s (`"uniform"`) and 31 s (`"varying"`) for EccoPy 1.0 (measured on a
 2-core cloud VM; the lower figures are with a prepared grid).
 
-To keep memory down on large `eccopy2d_h` grids, pass spacing as broadcast
-views (`latlon_grid_spacing()` builds them for a lat/lon grid) and keep
-reflectivity in float32; neither changes the result. `dtype=np.float32`
-also halves the output arrays. It changes only the rounding of each stored
-value, and no echo type changed on any grid tested, but it stays opt-in
-until it has been validated more widely.
+To keep memory down on large grids, keep reflectivity in float32 (every
+module uses it as is) and, for `eccopy2d_h`, pass spacing as broadcast views
+(`latlon_grid_spacing()` builds them for a lat/lon grid); neither changes the
+result. Every module takes `dtype=np.float32`, which halves its float
+outputs. It changes only the rounding of each stored value: texture sums,
+coverage and every threshold comparison stay float64, so an echo type can
+differ from float64 only where convectivity sits within float32 rounding of
+a threshold. On the bundled datasets and synthetic DPR, WRF and MRMS-like
+volumes (about 18 million classified points), one voxel changed type and no
+clump count changed. It stays opt-in until it has been validated more
+widely.
+
+`eccopy3d` holds about 22-27 bytes per voxel at its peak (clumping), against
+68-93 in EccoPy 1.1: about 14-19 with `dtype=np.float32`, and 10-15 with
+`return_texture=False` as well, which turns texture into convectivity in
+place. For a CONUS MRMS volume (3500 x 7000 x 33 levels, 808 million voxels)
+that is roughly 8-15 GB instead of 55-75 GB. Pass `height` (and `temp`) as a
+`(Z,)` profile where they don't vary horizontally; it is used as a view.
 
 ## Plotting
 

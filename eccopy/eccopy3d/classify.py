@@ -40,7 +40,7 @@ from typing import Optional, Union
 import numpy as np
 
 from ..core.coords import resolve_spacing
-from ..core.texture import refl_texture_2d
+from ..core.texture import refl_texture_2d, _as_float_array, _resolve_dtype
 from ..core.convectivity import texture_to_convectivity_linear
 from ..core.classification import set_echo_type_3d
 from ..core.temperature import broadcast_temp_field
@@ -54,7 +54,7 @@ class Result3D:
     """Output of eccopy3d.run()."""
     echo_type:       np.ndarray   # shape (Z, Y, X)
     convectivity:    np.ndarray   # shape (Z, Y, X)
-    texture:         np.ndarray   # shape (Z, Y, X)
+    texture:         Optional[np.ndarray]   # shape (Z, Y, X); None if run(..., return_texture=False)
     fraction_active: np.ndarray   # shape (Y, X)
     n_clumps:        int
     # Physical radius (km) of the texture window actually used, resolved
@@ -91,7 +91,9 @@ def run(dbz: Union[np.ndarray, list],
         vert_params: Optional[VerticalParams] = None,
         n_threads: int = 1,
         return_intermediates: bool = False,
-        levels: Optional[Union[list, np.ndarray]] = None) -> Result3D:
+        levels: Optional[Union[list, np.ndarray]] = None,
+        dtype=np.float64,
+        return_texture: bool = True) -> Result3D:
     """
     Run EccoPy-3D: 2D radial texture → convectivity → 3D clumping →
     echo type classification.
@@ -99,17 +101,23 @@ def run(dbz: Union[np.ndarray, list],
     Parameters
     ----------
     dbz : array-like, shape (Z, Y, X)
-        Reflectivity, dBZ. NaN where missing.
-    coords_z : array-like, shape (Z,) or (Z, Y, X)
+        Reflectivity, dBZ. NaN where missing. float32 (as decoded from
+        GRIB2/MRMS) is used as is rather than copied to float64; results
+        are identical to passing the same values as float64.
+    coords_z : array-like, shape (Z,)
         Vertical coordinate or spacing, km.
-    coords_y : array-like, shape (Y,) or (Z, Y, X)
+    coords_y : array-like, shape (Y,)
         N-S coordinate or spacing, km.
-    coords_x : array-like, shape (X,) or (Z, Y, X)
-        E-W coordinate or spacing, km.
-    height : array-like, shape (Z, Y, X), optional
+    coords_x : array-like, shape (X,)
+        E-W coordinate or spacing, km. All three must be 1-D (one value
+        per index along their axis); full (Z, Y, X) coordinate arrays are
+        not supported, and raise ValueError (in 1.1 they failed with a
+        broadcasting error).
+    height : array-like, shape (Z, Y, X) or (Z,), optional
         Height field, km. AGL preferred; MSL acceptable if terrain flat.
-        If provided, enables sub-classification into Low/Mid/High and
-        Shallow/Mid/Deep/Elevated convective codes.
+        A (Z,) profile is used as a broadcast view, taking no memory per
+        point. If provided, enables sub-classification into Low/Mid/High
+        and Shallow/Mid/Deep/Elevated convective codes.
     temp : array-like, shape (Z, Y, X) or (Z,), optional
         Temperature field, °C. Used if `height` not provided. Accepts
         either a full (Z, Y, X) field, or a single vertical profile of
@@ -156,35 +164,51 @@ def run(dbz: Union[np.ndarray, list],
         actually get intermediates back -- there is no "all levels"
         default, since that would silently run the slow per-point loop
         over the entire volume. Ignored if return_intermediates=False.
+    dtype : {np.float64, np.float32}, default np.float64
+        Floating type of convectivity, texture and fraction_active.
+        np.float32 halves their memory. Texture is still accumulated in
+        float64, coverage is decided in float64, and every threshold is
+        compared in float64, so only the rounding of each stored value
+        changes: an echo type or clump can differ from float64 only where
+        convectivity sits within float32 rounding (~3e-8) of a threshold.
+        echo_type is int16 either way.
+    return_texture : bool, default True
+        False converts texture into convectivity in place and returns
+        texture=None, so only one float array per voxel exists. The
+        convectivity is the same.
 
     Returns
     -------
     Result3D
     """
-    dbz = np.asarray(dbz, dtype=float)
+    dbz = _as_float_array(dbz)
     if dbz.ndim != 3:
         raise ValueError(
             f"eccopy3d expects a 3-D (Z, Y, X) dbz array; got shape {dbz.shape}"
         )
     nz, ny, nx = dbz.shape
+    out_dtype = _resolve_dtype(dtype)
 
     tp = texture_params or TextureParams()
     cp = class_params   or ClassificationParams()
     vp = vert_params    or VerticalParams()
 
-    # --- resolve coords → per-point spacing (km) ---
-    def _resolve_1d_or_nd(arr, axis, size, name):
+    # --- resolve coords → 1-D spacing (km) along each axis ---
+    def _resolve_1d(arr, size, name):
         arr = np.asarray(arr, dtype=float)
-        if arr.ndim == 1:
-            if arr.shape[0] != size:
-                raise ValueError(f"{name} length {arr.shape[0]} != {size}")
-            sp_1d = resolve_spacing(arr, axis=0, mode=coord_mode)
-            return sp_1d
-        return resolve_spacing(arr, axis=axis, mode=coord_mode)
+        if arr.ndim != 1:
+            raise ValueError(
+                f"eccopy3d needs {name} as a 1-D array (one value per index "
+                f"along its axis); got shape {arr.shape}. Full (Z, Y, X) "
+                f"coordinate arrays are not supported."
+            )
+        if arr.shape[0] != size:
+            raise ValueError(f"{name} length {arr.shape[0]} != {size}")
+        return resolve_spacing(arr, axis=0, mode=coord_mode)
 
-    sp_z_1d = _resolve_1d_or_nd(coords_z, 0, nz, "coords_z")
-    sp_y_1d = _resolve_1d_or_nd(coords_y, 0, ny, "coords_y")
-    sp_x_1d = _resolve_1d_or_nd(coords_x, 0, nx, "coords_x")
+    sp_z_1d = _resolve_1d(coords_z, nz, "coords_z")
+    sp_y_1d = _resolve_1d(coords_y, ny, "coords_y")
+    sp_x_1d = _resolve_1d(coords_x, nx, "coords_x")
 
     # 2D (Y, X) spacing for the texture stage, as read-only views of the
     # 1-D spacing: the texture stage only reads them.
@@ -203,7 +227,7 @@ def run(dbz: Union[np.ndarray, list],
     # so the already-validated 2D-V texture-kernel spacing is unaffected.
     coords_z_arr = np.asarray(coords_z, dtype=float)
     dz_z_1d = sp_z_1d
-    if coords_z_arr.ndim == 1 and coords_z_arr.shape[0] == nz and nz > 1:
+    if nz > 1:
         diffs = np.diff(coords_z_arr)
         finite = diffs[np.isfinite(diffs)]
         if finite.size and (np.all(finite > 0) or np.all(finite < 0)):
@@ -214,22 +238,18 @@ def run(dbz: Union[np.ndarray, list],
                 dz_z_1d[1:-1] = (coords_z_arr[2:] - coords_z_arr[:-2]) / 2.0
             dz_z_1d = np.abs(dz_z_1d)
 
-    # Build 3D (Z, Y, X) spacing array for clumping volume calculation.
-    # Use geometric mean of the three axis spacings as a representative
-    # per-cell size (assumes roughly cuboid cells; adequate for volume
-    # filtering at the precision needed by the 30 km³ minimum).
-    sp_z_3d = np.broadcast_to(
-        dz_z_1d[:, np.newaxis, np.newaxis], (nz, ny, nx)
-    ).copy()
-    sp_y_3d = np.broadcast_to(
-        sp_y_1d[np.newaxis, :, np.newaxis], (nz, ny, nx)
-    ).copy()
-    sp_x_3d = np.broadcast_to(
-        sp_x_1d[np.newaxis, np.newaxis, :], (nz, ny, nx)
-    ).copy()
-    # Per-cell volume = dz * dy * dx; store geometric mean as "spacing"
-    # so _compute_geom()'s  spacing**3  gives the correct cell volume.
-    sp_3d = np.cbrt(sp_z_3d * sp_y_3d * sp_x_3d)
+    # Each cell's volume is (cbrt(dz * dy * dx))**3, the geometric mean of
+    # its three spacings cubed. find_clumps_3d() forms it from these 1-D
+    # spacings for clump voxels only, with the same arithmetic as the full
+    # (Z, Y, X) array EccoPy 1.1 built here (32 B per voxel).
+    spacing_1d = (dz_z_1d, sp_y_1d, sp_x_1d)
+
+    # A (Z,) height profile is used as a broadcast view of the volume.
+    height_arr = None
+    if height is not None:
+        height_arr = np.asarray(height, dtype=float)
+        if height_arr.ndim == 1 and height_arr.shape[0] == nz and dbz.ndim == 3:
+            height_arr = np.broadcast_to(height_arr[:, np.newaxis, np.newaxis], dbz.shape)
 
     # Resolve texture radius in km
     if isinstance(window, (int, float)):
@@ -255,9 +275,8 @@ def run(dbz: Union[np.ndarray, list],
     # coordinate. The defaults (0 to 25 km) span any realistic radar or
     # model grid, so this is inert unless deliberately narrowed.
     if vp.min_valid_height > -np.inf or vp.max_valid_height < np.inf:
-        if height is not None:
-            height_for_band = np.broadcast_to(
-                np.asarray(height, dtype=float), dbz.shape)
+        if height_arr is not None:
+            height_for_band = np.broadcast_to(height_arr, dbz.shape)
         else:
             height_for_band = np.broadcast_to(
                 coords_z_arr.reshape(-1, 1, 1) if coords_z_arr.ndim == 1
@@ -271,13 +290,21 @@ def run(dbz: Union[np.ndarray, list],
     # dbz_for_echo_tops, matching the topKm loop in
     # ConvStratFinder::_computeDbzColMax(). Needs a height field.
     echo_top_km = None
-    if height is not None:
-        height_3d = np.broadcast_to(np.asarray(height, dtype=float), dbz.shape)
-        reaches = np.isfinite(dbz) & (dbz >= tp.dbz_for_echo_tops)
-        # -inf rather than NaN as the fill, so columns with no qualifying
-        # echo do not trigger numpy's all-NaN-slice warning.
-        top = np.where(reaches, height_3d, -np.inf).max(axis=0)
-        echo_top_km = np.where(reaches.any(axis=0), top, np.nan)
+    if height_arr is not None:
+        height_3d = np.broadcast_to(height_arr, dbz.shape)
+        # One level at a time (a running maximum, which is exact), with
+        # the threshold compared in float64 whatever dbz's dtype. -inf
+        # rather than NaN as the fill, so columns with no qualifying echo
+        # do not trigger numpy's all-NaN-slice warning.
+        thr = np.float64(tp.dbz_for_echo_tops)
+        top = np.full((ny, nx), -np.inf)
+        any_reach = np.zeros((ny, nx), dtype=bool)
+        for iz in range(nz):
+            lvl = dbz[iz]
+            reaches = np.isfinite(lvl) & (lvl >= thr)
+            np.maximum(top, np.where(reaches, height_3d[iz], -np.inf), out=top)
+            any_reach |= reaches
+        echo_top_km = np.where(any_reach, top, np.nan)
 
     # 1. 2D radial texture per level
     if tp.use_dbz_col_max:
@@ -298,8 +325,10 @@ def run(dbz: Union[np.ndarray, list],
             min_frac_fit=tp.min_frac_fit,
             n_threads=n_threads,
             kernel_mode=kernel_mode,
+            dtype=out_dtype,
         )
-        texture = np.where(np.isfinite(dbz), texture_2d[0][np.newaxis, :, :], np.nan)
+        texture = np.where(np.isfinite(dbz), texture_2d[0][np.newaxis, :, :],
+                           np.nan).astype(out_dtype, copy=False)
     else:
         texture, fraction_active = refl_texture_2d(
             dbz,
@@ -312,18 +341,22 @@ def run(dbz: Union[np.ndarray, list],
             min_frac_fit=tp.min_frac_fit,
             n_threads=n_threads,
             kernel_mode=kernel_mode,
+            dtype=out_dtype,
         )
 
-    # 2. Convectivity
+    # 2. Convectivity (in texture's own array when texture isn't returned)
     conv = texture_to_convectivity_linear(
         texture,
         upper_lim=tp.texture_limit_high,
         lower_lim=tp.texture_limit_low,
+        out=None if return_texture else texture,
     )
+    if not return_texture:
+        texture = None
 
-    # 3. 3D clumping
-    height_arr = np.asarray(height, dtype=float) if height is not None else None
-    temp_arr = broadcast_temp_field(temp, dbz.shape) if temp is not None else None
+    # 3. 3D clumping. A (Z,) temperature profile stays a broadcast view:
+    # nothing below modifies it.
+    temp_arr = broadcast_temp_field(temp, dbz.shape, copy=False) if temp is not None else None
     terrain_ht_arr = np.asarray(terrain_ht, dtype=float) if terrain_ht is not None else None
 
     # Resolve which field assigns vertical levels. find_clumps_3d() and
@@ -353,7 +386,8 @@ def run(dbz: Union[np.ndarray, list],
 
     clumps = find_clumps_3d(
         conv,
-        spacing=sp_3d,
+        spacing=None,
+        spacing_1d=spacing_1d,
         min_conv=cp.min_convectivity_for_convective,
         min_vol_km3=cp.min_valid_volume_for_convective,
         height_km=height_arr,
