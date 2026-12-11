@@ -6,6 +6,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **`eccopy.xr`: run EccoPy on xarray DataArrays.** `xr.run(da, ...)` takes
+  coordinates from the DataArray (m or km to km; datetime64 or s/min/h to
+  seconds; degrees of latitude/longitude to spacing via
+  `latlon_grid_spacing()`), infers the module from the dimensions unless
+  told, and returns an xarray Dataset holding exactly what
+  `io.write_netcdf()` writes, with the input's own coordinates and
+  encodings set, so `ds.to_netcdf()` writes the same file.
+  `xr.to_dataset(result)` converts any result and `xr.from_dataset(ds)`
+  reads a Dataset (or any EccoPy NetCDF file opened with xarray) back
+  into the module's result. Tested equal, bit for bit, to the array API
+  for all four modules. `pip install "eccopy[xarray]"`.
 - **`eccopy.io`: write results to NetCDF and read them back.**
   `io.write_netcdf(result, path, coords=..., dbz=...)` writes any module's
   result as CF-1.10 NetCDF-4: the echo type as a byte variable with
