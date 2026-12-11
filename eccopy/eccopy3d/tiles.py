@@ -48,7 +48,7 @@ def _tile_kernels(k, ya, yb, xa, xb, y0, y1, x0, x1):
 
 def tiled_texture(src, tile, radius_km: float, sp_y_2d: np.ndarray, sp_x_2d: np.ndarray,
                   kernel_mode: str, tp, band, echo_top_height: Optional[np.ndarray],
-                  out_dtype, return_texture: bool, n_threads: int):
+                  out_dtype, return_texture: bool, n_threads: int, kernels=None):
     """
     (texture or None, convectivity, fraction_active, echo_top_km) for
     eccopy3d.run(tile=...). `band` is (height or None, low, high): points
@@ -56,7 +56,8 @@ def tiled_texture(src, tile, radius_km: float, sp_y_2d: np.ndarray, sp_x_2d: np.
     """
     nz, ny, nx = (int(n) for n in src.shape)
     ty, tx = _tile_size(tile)
-    kernels = _prepare_texture_2d(radius_km, sp_y_2d, sp_x_2d, kernel_mode)
+    if kernels is None:
+        kernels = _prepare_texture_2d(radius_km, sp_y_2d, sp_x_2d, kernel_mode)
     hx, hy = _max_half_width(radius_km, sp_x_2d, sp_y_2d)
     band_height, band_lo, band_hi = band
     min_valid = tp.resolve_min_valid_dbz(0.0)

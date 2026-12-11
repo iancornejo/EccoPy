@@ -354,6 +354,10 @@ place. For a CONUS MRMS volume (3500 x 7000 x 33 levels, 808 million voxels)
 that is roughly 8-15 GB instead of 55-75 GB. Pass `height` (and `temp`) as a
 `(Z,)` profile where they don't vary horizontally; it is used as a view.
 
+For many volumes on one fixed grid, `grid = eccopy3d.prepare_grid(y, x)`
+resolves the spacing and texture windows once, and
+`eccopy3d.run(dbz, z, grid=grid)` reuses them.
+
 For grids too large to hold twice over, `eccopy3d.run(..., tile=512)` reads
 and textures the volume in 512 × 512 tiles with a halo, giving the same
 result; `dbz` can then be a netCDF4, h5py or zarr variable, a lazily opened

@@ -6,6 +6,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **`eccopy3d.prepare_grid()`**, as `eccopy2d_h` has: resolve a fixed
+  horizontal grid (spacing, texture radius, windows) once and pass it to
+  `eccopy3d.run(dbz, coords_z, grid=grid)` for every volume on that grid,
+  with identical results (checked with pixel, km and varying windows,
+  float32, column-max texture and tiles). Small saving: preparing takes
+  0.001 s (uniform) to 0.012 s (varying) on a 700 × 1000 grid and about
+  0.25 s (varying) on the CONUS MRMS grid, saved on each run after the
+  first. `run()`'s `coords_y`, `coords_x`, `window`, `coord_mode` and
+  `kernel_mode` now default to None, meaning the old defaults (7 km,
+  "auto", "uniform").
 - **Validation harnesses for the two modules without reference output**
   (`validation/`). `eccopy1d`'s texture now has one: the upstream
   `f_reflTexture.m`, run in GNU Octave 8, matches `refl_texture_1d` to
@@ -216,6 +226,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `broadcast_temp_field(..., copy=False)` returns a read-only view.
 
 ### Changed
+- **The texture stage skips levels with no echo** (no value at or above
+  `min_valid_dbz`), whose texture is missing everywhere anyway; each level
+  is scanned once, stopping at its first valid value. Bit-identical; 2%
+  faster on a 33-level volume with 19 empty levels (3.10 s to 3.04 s).
 - **Faster texture for `eccopy2d_h` and `eccopy3d`, bit-identical.** The
   per-point texture walks its window twice instead of four times (gather
   with the mean and plane-fit sums, then detrend with the sum of squares);

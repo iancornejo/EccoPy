@@ -2120,6 +2120,16 @@ def _resolve_dtype(dtype) -> np.dtype:
     return dt
 
 
+@njit(cache=True, nogil=True)
+def _level_has_echo(level: np.ndarray, min_valid_dbz: float) -> bool:
+    """True if any value of the level is valid (not NaN, not below
+    min_valid_dbz), the test the texture cores apply to each centre."""
+    for v in level.flat:
+        if not (np.isnan(v) or v < min_valid_dbz):
+            return True
+    return False
+
+
 def _refl_texture_2d_prepared(dbz: np.ndarray,
                               kernels: _TextureKernels2D,
                               base_dbz: float = 0.0,
@@ -2174,6 +2184,10 @@ def _refl_texture_2d_prepared(dbz: np.ndarray,
             dbz_col_max = np.nanmax(dbz, axis=0)
 
     k = kernels
+    # Levels with no value at or above min_valid_dbz have no valid centre,
+    # so their texture is missing everywhere: skip them. One scan per
+    # level, stopping at the first valid value.
+    has_echo = np.array([_level_has_echo(dbz[iz], min_valid_dbz) for iz in range(nz)])
     # Coverage stays float64 throughout: the texture stage compares it
     # against min_frac_texture, and that decision must not depend on the
     # output dtype. It is converted, if asked, only on the way out.
@@ -2192,6 +2206,8 @@ def _refl_texture_2d_prepared(dbz: np.ndarray,
             k.ix0, k.ix1, row_start, row_stop, fraction_active,
         )
         for iz in range(nz):
+            if not has_echo[iz]:
+                continue
             _texture_rows(
                 dbz[iz], fraction_active, k.k_ptr, k.k_jdx, k.k_jdy,
                 k.row_kernel, k.scale_y, k.scale_x, k.radius_km,

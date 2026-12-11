@@ -40,7 +40,8 @@ from typing import Any, Optional, Union, cast
 import numpy as np
 
 from ..core.coords import resolve_spacing
-from ..core.texture import refl_texture_2d, _as_float_array, _resolve_dtype
+from ..core.texture import (_TextureKernels2D, _as_float_array, _prepare_texture_2d,
+                            _refl_texture_2d_prepared, _resolve_dtype)
 from .tiles import tiled_texture
 from ..core.convectivity import texture_to_convectivity_linear
 from ..core.classification import set_echo_type_3d
@@ -79,16 +80,98 @@ class Result3D:
     config: Optional[dict] = field(default=None, repr=False)   # the settings run() used; see eccopy.params.config
 
 
+@dataclass(frozen=True, eq=False)
+class Grid3D:
+    """
+    The horizontal (Y, X) grid of eccopy3d.run(), resolved once; see
+    prepare_grid().
+
+    Holds no data, so one Grid3D serves every volume on the same grid.
+    Treat it as read-only: changing its arrays invalidates the windows
+    resolved from them.
+    """
+    shape:          tuple          # (Y, X)
+    spacing_y:      np.ndarray     # (Y,) N-S spacing, km
+    spacing_x:      np.ndarray     # (X,) E-W spacing, km
+    window:         Union[WindowSpec, float]
+    texture_radius: float          # km, resolved from `window`
+    coord_mode:     str
+    kernel_mode:    str
+    _kernels:       _TextureKernels2D = field(repr=False)
+
+    @property
+    def n_windows(self) -> int:
+        """Distinct texture windows the grid uses (1 in "uniform" mode)."""
+        return self._kernels.n_kernels
+
+
+def _resolve_1d(arr, size, name, coord_mode):
+    arr = np.asarray(arr, dtype=float)
+    if arr.ndim != 1:
+        raise ValueError(
+            f"eccopy3d needs {name} as a 1-D array (one value per index "
+            f"along its axis); got shape {arr.shape}. Full (Z, Y, X) "
+            f"coordinate arrays are not supported."
+        )
+    if size is not None and arr.shape[0] != size:
+        raise ValueError(f"{name} length {arr.shape[0]} != {size}")
+    return resolve_spacing(arr, axis=0, mode=coord_mode)
+
+
+def prepare_grid(coords_y: Union[np.ndarray, list],
+                 coords_x: Union[np.ndarray, list],
+                 window: Union[WindowSpec, int, float] = WindowSpec((7, 'km')),
+                 coord_mode: str = "auto",
+                 kernel_mode: str = "uniform") -> Grid3D:
+    """
+    Resolve a fixed horizontal grid once, for reuse by
+    run(dbz, coords_z, grid=...) on every volume on that grid.
+
+    Takes run()'s horizontal grid arguments, with the same meanings, and
+    resolves the spacing, the texture radius and the texture windows
+    (one per distinct row window in "varying" mode). run() with the grid
+    returns exactly what run() with the same arguments does.
+    """
+    if kernel_mode not in ("uniform", "varying"):
+        raise ValueError(
+            f"kernel_mode must be 'uniform' or 'varying', got {kernel_mode!r}")
+    sp_y_1d = _resolve_1d(coords_y, None, "coords_y", coord_mode)
+    sp_x_1d = _resolve_1d(coords_x, None, "coords_x", coord_mode)
+    ny, nx = sp_y_1d.shape[0], sp_x_1d.shape[0]
+    # (Y, X) read-only views of the 1-D spacing: the texture stage only reads them.
+    sp_y_2d = np.broadcast_to(sp_y_1d[:, np.newaxis], (ny, nx))
+    sp_x_2d = np.broadcast_to(sp_x_1d[np.newaxis, :], (ny, nx))
+    if isinstance(window, (int, float)):
+        radius_km = float(window)
+    elif isinstance(window, WindowSpec):
+        if window.is_pixel:
+            med_sp = float(np.nanmedian(np.stack([sp_y_2d, sp_x_2d])))
+            radius_km = cast(int, window.size) * med_sp
+        else:
+            if window._base_kind != "length_m":
+                raise ValueError(
+                    "eccopy3d texture window must be a length unit (km); "
+                    f"got unit kind '{window._base_kind}'."
+                )
+            radius_km = window._base_value / 1000.0
+    else:
+        radius_km = float(window)
+    kernels = _prepare_texture_2d(radius_km, sp_y_2d, sp_x_2d, kernel_mode)
+    return Grid3D(shape=(ny, nx), spacing_y=sp_y_1d, spacing_x=sp_x_1d, window=window,
+                  texture_radius=radius_km, coord_mode=coord_mode,
+                  kernel_mode=kernel_mode, _kernels=kernels)
+
+
 def run(dbz: Any,
         coords_z: Union[np.ndarray, list],
-        coords_y: Union[np.ndarray, list],
-        coords_x: Union[np.ndarray, list],
+        coords_y: Optional[Union[np.ndarray, list]] = None,
+        coords_x: Optional[Union[np.ndarray, list]] = None,
         height: Optional[Union[np.ndarray, list]] = None,
         temp: Optional[Union[np.ndarray, list]] = None,
         terrain_ht: Optional[Union[np.ndarray, list]] = None,
-        window: Union[WindowSpec, int, float] = WindowSpec((7, 'km')),
-        coord_mode: str = "auto",
-        kernel_mode: str = "uniform",
+        window: Optional[Union[WindowSpec, int, float]] = None,
+        coord_mode: Optional[str] = None,
+        kernel_mode: Optional[str] = None,
         texture_params: Optional[TextureParams] = None,
         class_params: Optional[ClassificationParams] = None,
         vert_params: Optional[VerticalParams] = None,
@@ -97,7 +180,8 @@ def run(dbz: Any,
         levels: Optional[Union[list, np.ndarray]] = None,
         dtype=np.float64,
         return_texture: bool = True,
-        tile: Optional[Union[int, tuple]] = None) -> Result3D:
+        tile: Optional[Union[int, tuple]] = None,
+        grid: Optional[Grid3D] = None) -> Result3D:
     """
     Run EccoPy-3D: 2D radial texture → convectivity → 3D clumping →
     echo type classification.
@@ -127,9 +211,9 @@ def run(dbz: Any,
         either a full (Z, Y, X) field, or a single vertical profile of
         shape (Z,) - e.g. a sounding - which is broadcast identically
         across every horizontal point.
-    window : WindowSpec or float (km)
+    window : WindowSpec or float (km), default 7 km
         Texture window radius. Must be a length unit.
-    coord_mode : {'auto', 'position', 'spacing'}
+    coord_mode : {'auto', 'position', 'spacing'}, default 'auto'
         How to interpret coord arrays.
     kernel_mode : {'uniform', 'varying'}
         How to handle spatially-varying horizontal grid spacing (e.g.
@@ -189,6 +273,11 @@ def run(dbz: Any,
         DataArray or a numpy memmap: only one tile and its halo is read
         at a time, so the full reflectivity volume never has to be in
         memory. Clumping and echo typing still use the full convectivity.
+    grid : Grid3D, optional
+        A horizontal grid from prepare_grid(), in place of coords_y,
+        coords_x, window, coord_mode and kernel_mode, for runs on many
+        volumes on the same grid: the spacing and texture windows are
+        resolved once. Results are identical.
 
     Returns
     -------
@@ -217,22 +306,36 @@ def run(dbz: Any,
     cp = class_params   or ClassificationParams()
     vp = vert_params    or VerticalParams()
 
-    # --- resolve coords → 1-D spacing (km) along each axis ---
-    def _resolve_1d(arr, size, name):
-        arr = np.asarray(arr, dtype=float)
-        if arr.ndim != 1:
-            raise ValueError(
-                f"eccopy3d needs {name} as a 1-D array (one value per index "
-                f"along its axis); got shape {arr.shape}. Full (Z, Y, X) "
-                f"coordinate arrays are not supported."
-            )
-        if arr.shape[0] != size:
-            raise ValueError(f"{name} length {arr.shape[0]} != {size}")
-        return resolve_spacing(arr, axis=0, mode=coord_mode)
-
-    sp_z_1d = _resolve_1d(coords_z, nz, "coords_z")
-    sp_y_1d = _resolve_1d(coords_y, ny, "coords_y")
-    sp_x_1d = _resolve_1d(coords_x, nx, "coords_x")
+    # --- the horizontal grid: spacing, texture radius and windows ---
+    if grid is None:
+        if coords_y is None or coords_x is None:
+            raise ValueError("eccopy3d.run() needs coords_y and coords_x, or a grid "
+                             "from eccopy3d.prepare_grid().")
+        _resolve_1d(coords_y, ny, "coords_y", coord_mode or "auto")
+        _resolve_1d(coords_x, nx, "coords_x", coord_mode or "auto")
+        grid = prepare_grid(coords_y, coords_x,
+                            window=WindowSpec((7, 'km')) if window is None else window,
+                            coord_mode=coord_mode or "auto",
+                            kernel_mode=kernel_mode or "uniform")
+    else:
+        if coords_y is not None or coords_x is not None:
+            raise ValueError("Pass either coords_y/coords_x or grid, not both: the grid "
+                             "already carries its coordinates.")
+        given = [n for n, v in (("window", window), ("coord_mode", coord_mode),
+                                ("kernel_mode", kernel_mode)) if v is not None]
+        if given:
+            raise ValueError(f"{', '.join(given)} cannot be passed with grid=: the grid "
+                             f"fixes them. Pass them to prepare_grid() instead.")
+        if not isinstance(grid, Grid3D):
+            raise TypeError(f"grid must come from eccopy3d.prepare_grid(); got "
+                            f"{type(grid).__name__}")
+    if tuple(grid.shape) != (ny, nx):
+        raise ValueError(f"dbz grid {(ny, nx)} does not match the grid's shape "
+                         f"{tuple(grid.shape)}")
+    window, coord_mode, kernel_mode = grid.window, grid.coord_mode, grid.kernel_mode
+    radius_km = grid.texture_radius
+    sp_z_1d = _resolve_1d(coords_z, nz, "coords_z", coord_mode)
+    sp_y_1d, sp_x_1d = grid.spacing_y, grid.spacing_x
 
     # 2D (Y, X) spacing for the texture stage, as read-only views of the
     # 1-D spacing: the texture stage only reads them.
@@ -275,30 +378,13 @@ def run(dbz: Any,
         if height_arr.ndim == 1 and height_arr.shape[0] == nz:
             height_arr = np.broadcast_to(height_arr[:, np.newaxis, np.newaxis], shape)
 
-    # Resolve texture radius in km
-    if isinstance(window, (int, float)):
-        radius_km = float(window)
-    elif isinstance(window, WindowSpec):
-        if window.is_pixel:
-            med_sp = float(np.nanmedian(np.stack([sp_y_2d, sp_x_2d])))
-            radius_km = cast(int, window.size) * med_sp
-        else:
-            if window._base_kind != "length_m":
-                raise ValueError(
-                    "eccopy3d texture window must be a length unit (km); "
-                    f"got unit kind '{window._base_kind}'."
-                )
-            radius_km = window._base_value / 1000.0
-    else:
-        radius_km = float(window)
-
     if src is not None:
         band_height = None
         if vp.min_valid_height > -np.inf or vp.max_valid_height < np.inf:
             band_height = (np.broadcast_to(height_arr, shape) if height_arr is not None
                            else np.broadcast_to(coords_z_arr.reshape(-1, 1, 1), shape))
         texture, conv, fraction_active, echo_top_km = tiled_texture(
-            src, tile, radius_km, sp_y_2d, sp_x_2d, kernel_mode, tp,
+            src, tile, radius_km, sp_y_2d, sp_x_2d, kernel_mode, tp, kernels=grid._kernels,
             band=(band_height, vp.min_valid_height, vp.max_valid_height),
             echo_top_height=(np.broadcast_to(height_arr, shape)
                              if height_arr is not None else None),
@@ -351,33 +437,27 @@ def run(dbz: Any,
             # classification is meant to be columnar.
             col_max = np.where(np.isfinite(dbz).any(axis=0),
                                np.nanmax(dbz, axis=0), np.nan)
-            texture_2d, fraction_active = refl_texture_2d(
+            texture_2d, fraction_active = _refl_texture_2d_prepared(
                 col_max[np.newaxis, :, :],
-                texture_radius=radius_km,
-                dy=sp_y_2d,
-                dx=sp_x_2d,
+                grid._kernels,
                 base_dbz=tp.dbz_base,
                 min_valid_dbz=tp.resolve_min_valid_dbz(0.0),
                 min_frac_texture=tp.min_frac_texture,
                 min_frac_fit=tp.min_frac_fit,
                 n_threads=n_threads,
-                kernel_mode=kernel_mode,
                 dtype=out_dtype,
             )
             texture = np.where(np.isfinite(dbz), texture_2d[0][np.newaxis, :, :],
                                np.nan).astype(out_dtype, copy=False)
         else:
-            texture, fraction_active = refl_texture_2d(
+            texture, fraction_active = _refl_texture_2d_prepared(
                 dbz,
-                texture_radius=radius_km,
-                dy=sp_y_2d,
-                dx=sp_x_2d,
+                grid._kernels,
                 base_dbz=tp.dbz_base,
                 min_valid_dbz=tp.resolve_min_valid_dbz(0.0),
                 min_frac_texture=tp.min_frac_texture,
                 min_frac_fit=tp.min_frac_fit,
                 n_threads=n_threads,
-                kernel_mode=kernel_mode,
                 dtype=out_dtype,
             )
 
