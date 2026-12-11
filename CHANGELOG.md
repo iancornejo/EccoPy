@@ -6,6 +6,19 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **`eccopy.io`: write results to NetCDF and read them back.**
+  `io.write_netcdf(result, path, coords=..., dbz=...)` writes any module's
+  result as CF-1.10 NetCDF-4: the echo type as a byte variable with
+  `flag_values`/`flag_meanings` (0 missing), floats in the run's dtype with
+  NaN fill, zlib compression and chunking, optional lat/lon, the input
+  reflectivity, the `eccopy.products` composites for eccopy3d/eccopy2d_v,
+  and the run's full `config` as JSON (so `run_kwargs_from_config()`
+  repeats the run from the file). `names="lrose"` uses the original
+  software's field names - LROSE Ecco's (`EchoType3D`, `Convectivity3D`,
+  `EchoTypeComp`, `ConvTops`, `DbzConv`, ...) for eccopy3d and eccopy2d_h,
+  ECCO-V's (`ECHO_TYPE_2D`, `CONVECTIVITY`, `ECHO_TYPE_1D`) for eccopy2d_v
+  and eccopy1d. `io.read_netcdf()` reads either back into the module's
+  result class, bit for bit. Needs netCDF4: `pip install "eccopy[io]"`.
 - **`eccopy.products`: the 2-D composites LROSE's Ecco writes.**
   `products.composite(result, dbz=, heights=)` gives the composite echo
   type (each column's highest code, which is the ECCO-COMP priority order
