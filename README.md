@@ -212,12 +212,19 @@ read each parameter.
 | `texture_limit_low` | `0.0` | X | X | X | X |
 | `use_dbz_col_max` | `False` | | | | X |
 | `dbz_for_echo_tops` | `18.0` | | | | X |
+| `vel_base` | `-20.0` | | X | | |
+| `vel_texture_limit_high` | `5.0` | | X | | |
 
 Convectivity is scaled across `[texture_limit_low, texture_limit_high]`;
 texture below the low limit gives missing convectivity rather than zero.
 `use_dbz_col_max` computes texture once from column-maximum reflectivity
 and copies it to every level. `dbz_for_echo_tops` sets the reflectivity
-threshold defining `Result3D.echo_top_km`.
+threshold defining `Result3D.echo_top_km`. The two velocity parameters apply
+only when `eccopy2d_v.run()` is given radial velocity (`vel=`): as in ECCO-V
+for Doppler vertically pointing radars, convectivity is then
+(TDBZ / `texture_limit_high`) × (TVEL / `vel_texture_limit_high`), capped at
+1, and reflectivity-only where velocity texture is missing. The paper scales
+TDBZ by 12 dBZ when velocity is used.
 
 `min_valid_dbz` nulls reflectivity below the threshold before texture is
 computed. `None` means "use this module's reference default": `0.0` for
@@ -294,7 +301,7 @@ Every module takes `window`, `coord_mode`, `kernel_mode` and
 | Module | Additional arguments |
 |---|---|
 | `eccopy1d` | `min_convective_length`, `dtype` |
-| `eccopy2d_v` | `height`, `melt`, `temp`, `topo`, `remove_surface_echo`, `dtype` |
+| `eccopy2d_v` | `height`, `melt`, `temp`, `topo`, `remove_surface_echo`, `dtype`, `vel` |
 | `eccopy2d_h` | `min_convective_area`, `n_threads`, `grid`, `dtype` |
 | `eccopy3d` | `height`, `temp`, `terrain_ht`, `n_threads`, `levels`, `dtype`, `return_texture` |
 

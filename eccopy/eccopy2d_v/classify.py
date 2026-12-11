@@ -69,9 +69,9 @@ from typing import Optional, Union
 import numpy as np
 
 from ..core.coords import resolve_spacing
-from ..core.texture import (refl_texture_1d, refl_texture_1d_with_fit,
+from ..core.texture import (refl_texture_1d, refl_texture_1d_with_fit, vel_texture_1d,
                             _as_float_array, _resolve_dtype)
-from ..core.convectivity import texture_to_convectivity_linear
+from ..core.convectivity import combined_convectivity, texture_to_convectivity_linear
 from ..core.classification import class_basic, class_sub_2d
 from ..core.temperature import broadcast_temp_field
 from ..params.window import WindowSpec
@@ -90,6 +90,7 @@ class Result2DV:
     detrended_dbz: Optional[np.ndarray] = None   # (Z, X) fit removed, re-centred, clipped >= 1
     echo_basic:    Optional[np.ndarray] = None   # (Z, X) basic 1/2/3 codes, pre sub-classification
     config: Optional[dict] = field(default=None, repr=False)   # the settings run() used; see eccopy.params.config
+    vel_texture:   Optional[np.ndarray] = None   # (Z, X) radial-velocity texture, when run() had `vel`
 
 
 def run(dbz: Union[np.ndarray, list],
@@ -106,7 +107,8 @@ def run(dbz: Union[np.ndarray, list],
         kernel_mode: str = "uniform",
         remove_surface_echo: bool = False,
         return_intermediates: bool = False,
-        dtype=np.float64) -> Result2DV:
+        dtype=np.float64,
+        vel: Optional[Union[np.ndarray, list]] = None) -> Result2DV:
     """
     Run EccoPy-2D-V: texture -> convectivity -> classification.
 
@@ -177,6 +179,19 @@ def run(dbz: Union[np.ndarray, list],
         of each stored value changes: an echo type can differ from
         float64 only where convectivity sits within float32 rounding
         (~3e-8) of a threshold. float32 `dbz` is used as is either way.
+
+    vel : array-like, shape (Z, X), optional
+        Radial velocity, m/s, of a vertically pointing Doppler radar. With
+        it, convectivity combines reflectivity and velocity texture as
+        ECCO-V does (paper Sec. 3a; f_velTexture.m and
+        run_ecco_v_cloudnet.m): (TDBZ / texture_limit_high) x
+        (TVEL / vel_texture_limit_high), capped at 1, and reflectivity-only
+        where velocity texture is missing. The velocity texture uses the
+        same window, with `texture_params.vel_base` subtracted. The paper
+        scales TDBZ by 12 dBZ when velocity is used (texture_limit_high=12)
+        and TVEL by 5 m/s. Velocity is not masked by `remove_surface_echo`,
+        matching the driver. The texture is returned as
+        `Result2DV.vel_texture`.
 
     Returns
     -------
@@ -255,12 +270,23 @@ def run(dbz: Union[np.ndarray, list],
             min_valid_dbz=min_valid, kernel_mode=kernel_mode, dtype=out_dtype,
         )
 
-    # 2. Convectivity
-    conv = texture_to_convectivity_linear(
-        texture,
-        upper_lim=tp.texture_limit_high,
-        lower_lim=tp.texture_limit_low,
-    )
+    # 2. Convectivity: reflectivity texture alone, or with velocity texture
+    # (f_velTexture.m and the convectivity block of run_ecco_v_cloudnet.m).
+    vel_tex = None
+    if vel is not None:
+        vel = _as_float_array(vel)
+        if vel.shape != dbz.shape:
+            raise ValueError(f"vel shape {vel.shape} != dbz shape {dbz.shape}")
+        vel_tex = vel_texture_1d(vel, window, spacing=sp_x_for_window, vel_base=tp.vel_base,
+                                 kernel_mode=kernel_mode, dtype=out_dtype)
+        conv = combined_convectivity(texture, vel_tex, tp.texture_limit_high,
+                                     tp.vel_texture_limit_high, tp.texture_limit_low)
+    else:
+        conv = texture_to_convectivity_linear(
+            texture,
+            upper_lim=tp.texture_limit_high,
+            lower_lim=tp.texture_limit_low,
+        )
 
     # Melt broadcasts like temp: a full field or a (Z,) profile. It is
     # taken as given - melt is never derived from temp here. Use
@@ -284,13 +310,13 @@ def run(dbz: Union[np.ndarray, list],
     config = run_config(
         "eccopy2d_v", window=window_to_config(window, None), coord_mode=coord_mode,
         kernel_mode=kernel_mode, dtype=out_dtype, texture_params=tp, class_params=cp,
-        remove_surface_echo=bool(remove_surface_echo),
+        remove_surface_echo=bool(remove_surface_echo), velocity=vel is not None,
     )
     if height is None or melt is None or temp is None:
         return Result2DV(echo_type=echo_basic, convectivity=conv, texture=texture,
                           fitted_dbz=fitted_dbz, detrended_dbz=detrended_dbz,
                           echo_basic=echo_basic if return_intermediates else None,
-                          config=config)
+                          config=config, vel_texture=vel_tex)
 
     # f_classSub.m works in metres throughout (`data.Z .* 1000`), so
     # class_sub_2d does too. EccoPy's public contract is km; convert once
@@ -315,4 +341,4 @@ def run(dbz: Union[np.ndarray, list],
     return Result2DV(echo_type=echo_sub, convectivity=conv, texture=texture,
                       fitted_dbz=fitted_dbz, detrended_dbz=detrended_dbz,
                       echo_basic=echo_basic if return_intermediates else None,
-                      config=config)
+                      config=config, vel_texture=vel_tex)

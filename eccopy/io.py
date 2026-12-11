@@ -59,6 +59,7 @@ _META = {
     "echo_basic": ("basic echo type, before sub-classification", None),
     "convectivity": ("convectivity", "1"),
     "texture": ("reflectivity texture", "dBZ"),
+    "vel_texture": ("radial velocity texture", "m s-1"),
     "fraction_active": ("fraction of the texture window with echo", "1"),
     "echo_top_km": ("echo top height", "km"),
     "fitted_dbz": ("reflectivity of the local linear or plane fit", "dBZ"),
@@ -91,6 +92,7 @@ _LROSE = {
     "eccopy2d_v": {
         "echo_type": "ECHO_TYPE_2D", "convectivity": "CONVECTIVITY",
         "texture": "DBZ_TEXTURE", "echo_basic": "ECHO_TYPE_BASIC", "dbz": "DBZ",
+        "vel_texture": "VEL_TEXTURE",
         "convective_dbz": "DBZ_CONV", "echo_type_comp": "ECHO_TYPE_1D",
         "convectivity_comp": "CONVECTIVITY_MAX", "texture_comp": "DBZ_TEXTURE_MAX",
         "dbz_comp": "DBZ_MAX", "conv_top_km": "CONV_TOP", "strat_top_km": "STRAT_TOP",
@@ -104,7 +106,7 @@ _LROSE = {
 }
 
 _RESULT_ARRAYS = ("echo_type", "convectivity", "texture", "fraction_active",
-                  "echo_top_km", "fitted_dbz", "detrended_dbz", "echo_basic")
+                  "echo_top_km", "fitted_dbz", "detrended_dbz", "echo_basic", "vel_texture")
 _ECHO_NAMES = ("echo_type", "echo_basic", "echo_type_comp")
 _COMPOSITE_FIELDS = {
     "echo_type_comp": "echo_type", "convectivity_comp": "convectivity",
@@ -461,7 +463,8 @@ def _rebuild(module: str, config: dict, data: dict, attrs: dict, coords: dict):
         result = Result2DH(fraction_active=data.get("fraction_active"), n_clumps=n_clumps,
                            texture_radius=None if radius is None else float(radius), **common)
     elif module == "eccopy2d_v":
-        result = Result2DV(echo_basic=echo_back(data.get("echo_basic")), **common)
+        result = Result2DV(echo_basic=echo_back(data.get("echo_basic")),
+                           vel_texture=data.get("vel_texture"), **common)
     else:
         result = Result1D(**common)
 

@@ -460,6 +460,102 @@ def refl_texture_1d(dbz: np.ndarray,
     return texture.reshape(orig_shape)
 
 
+def vel_texture_1d(vel: np.ndarray,
+                   window: Union[WindowSpec, int],
+                   spacing: Optional[np.ndarray] = None,
+                   vel_base: float = -20.0,
+                   kernel_mode: str = "uniform",
+                   dtype=np.float64,
+                   erode_radius: int = 5) -> np.ndarray:
+    """
+    Sliding radial-velocity texture along the last axis of a (Z, X) curtain.
+
+    Port of MATLAB f_velTexture.m (ECCO-V; Romatschke and Dixon 2022,
+    Sec. 3a):
+
+    1. The echo mask is eroded with MATLAB's strel('disk', 5) (the
+       periodic-line octagon; the image border does not erode, as
+       imerode pads with +Inf) and velocity on the eroded edge, where
+       outliers sit, is dropped.
+    2. Texture is f_reflTexture.m's on what is left - refl_texture_1d with
+       `vel_base` in place of dbz_base, the same window and spacing.
+    3. The eroded edge is refilled from the nearest pixel with texture in
+       the same 8-connected echo region (bwconncomp, knnsearch); a region
+       with no texture stays missing. Equal distances go to the lowest
+       column-major index, as knnsearch breaks ties.
+
+    Missing outside the echo. Parameters as refl_texture_1d; `dtype` sets
+    the returned floating type (sums stay float64).
+    """
+    from scipy import ndimage
+
+    from .disk import disk_neighborhood
+
+    vel = _as_float_array(vel)
+    if vel.ndim != 2:
+        raise ValueError(f"vel_texture_1d expects a 2-D (Z, X) array; got shape {vel.shape}")
+    mask = np.isfinite(vel)
+    if erode_radius > 0:
+        small = ndimage.binary_erosion(mask, structure=disk_neighborhood(erode_radius, n=4),
+                                       border_value=1)
+    else:
+        small = mask
+    edge = mask & ~small
+    texture = refl_texture_1d(np.where(edge, np.nan, vel), window, spacing=spacing,
+                              dbz_base=vel_base, kernel_mode=kernel_mode, dtype=dtype)
+    if edge.any():
+        _fill_eroded_nearest(texture, mask, edge)
+    return texture
+
+
+def _fill_eroded_nearest(texture: np.ndarray, mask: np.ndarray, edge: np.ndarray) -> None:
+    """f_velTexture.m's last loop, in place: each `edge` pixel takes the
+    texture of the nearest pixel with texture in its own 8-connected
+    region of `mask` (Euclidean distance in pixels; ties to the lowest
+    column-major index, knnsearch's rule over bwconncomp's PixelIdxList)."""
+    from scipy import ndimage
+    from scipy.spatial import cKDTree
+
+    labels, n = ndimage.label(mask, structure=np.ones((3, 3), dtype=bool))
+    nrows = texture.shape[0]
+    # Only pixels with texture on the rim of their set can be nearest (or
+    # tie for nearest) to a pixel outside it: an inner one always has a
+    # neighbour strictly closer. Searching the rim alone gives the same
+    # answer, ties included, at a fraction of the cost.
+    finite = np.isfinite(texture)
+    rim = finite & ~ndimage.binary_erosion(finite, structure=np.ones((3, 3), dtype=bool),
+                                           border_value=1)
+    for lab, sl in enumerate(ndimage.find_objects(labels), start=1):
+        if sl is None:
+            continue
+        in_region = labels[sl] == lab
+        targets = edge[sl] & in_region
+        if not targets.any():
+            continue
+        sub = texture[sl]
+        cand = in_region & rim[sl]
+        if not cand.any():
+            continue
+        cr, cc = np.nonzero(cand)
+        order = np.argsort((cc + sl[1].start) * nrows + (cr + sl[0].start), kind="stable")
+        cr, cc = cr[order], cc[order]
+        tr, tc = np.nonzero(targets)
+        tree = cKDTree(np.column_stack((cr, cc)))
+        pts = np.column_stack((tr, tc))
+        k = min(16, cr.size)
+        while True:
+            dist, idx = tree.query(pts, k=k)
+            if k == 1:
+                dist, idx = dist[:, None], idx[:, None]
+            # Every returned neighbour ties with the nearest: there may be
+            # more tied ones beyond k.
+            if k == cr.size or not np.any(dist[:, -1] == dist[:, 0]):
+                break
+            k = min(2 * k, cr.size)
+        best = np.where(dist == dist[:, :1], idx, cr.size).min(axis=1)
+        sub[tr, tc] = sub[cr[best], cc[best]]
+
+
 @njit(cache=True)
 def _sliding_texture_core_with_fit(data_padded: np.ndarray,
                                     radius_field: np.ndarray,
