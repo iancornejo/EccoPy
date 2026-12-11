@@ -86,6 +86,8 @@ def _build_parser() -> argparse.ArgumentParser:
     r.add_argument("--no-height", action="store_true",
                    help="eccopy3d: don't use the vertical coordinate as height")
     r.add_argument("--n-threads", type=int, help="threads for the texture stage (2-D-H, 3-D)")
+    r.add_argument("--tile", type=int, help="eccopy3d: read and texture the volume in tiles of "
+                                         "this many points a side (same result, less memory)")
     r.add_argument("--no-texture", action="store_true",
                    help="eccopy3d: don't keep texture (convert it to convectivity in place)")
     r.add_argument("--keep-dbz", action="store_true", help="write the input reflectivity too")
@@ -148,9 +150,12 @@ def _run(args) -> int:
         kwargs["n_threads"] = args.n_threads
     if args.no_texture:
         kwargs["return_texture"] = False
+    if args.tile:
+        kwargs["tile"] = args.tile
 
     with xr.open_dataset(args.input) as ds_in:
-        da = ds_in[args.var].load()
+        # Tiled 3-D runs read the variable a tile at a time from the file.
+        da = ds_in[args.var] if args.tile else ds_in[args.var].load()
         fields = {}
         for opt, key in ((args.height, "height"), (args.temp, "temp"), (args.melt, "melt"),
                          (args.topo, "topo"), (args.terrain_ht, "terrain_ht"), (args.vel, "vel")):
@@ -164,13 +169,13 @@ def _run(args) -> int:
             except ValueError:
                 el = args.elevation
                 fields["elevation"] = ds_in[el].load() if el in ds_in else el
-    module = module or exr._infer_module(da)
-    for key in ("return_texture",):
-        if module != "eccopy3d":
-            kwargs.pop(key, None)
-    ds = exr.run(da, module=module, keep_dbz=args.keep_dbz or args.convective_dbz,
-                 composites=not args.no_composites, convective_dbz=args.convective_dbz,
-                 names=args.names, **fields, **kwargs)
+        module = module or exr._infer_module(da)
+        for key in ("return_texture", "tile"):
+            if module != "eccopy3d":
+                kwargs.pop(key, None)
+        ds = exr.run(da, module=module, keep_dbz=args.keep_dbz or args.convective_dbz,
+                     composites=not args.no_composites, convective_dbz=args.convective_dbz,
+                     names=args.names, **fields, **kwargs)
     ds.to_netcdf(args.output)
     print(f"{module}: wrote {args.output}")
     return 0

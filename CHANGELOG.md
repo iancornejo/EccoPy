@@ -6,6 +6,21 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Tiled `eccopy3d` for very large grids**: `eccopy3d.run(..., tile=512)`
+  computes texture, convectivity and echo tops one horizontal tile at a
+  time, each read with a halo as wide as the texture window and textured
+  with the windows prepared for the whole grid, so the result is
+  identical to an untiled run (checked for every module setting and tile
+  sizes from 5 to larger than the grid). `dbz` may then be anything
+  sliceable (netCDF4/h5py variables, zarr, lazily opened xarray, memmaps):
+  only one tile and its halo is read at a time. On a 33 × 1200 × 1800
+  float32 volume read from disk, peak memory falls from 12.9 bytes per
+  voxel (loaded, untiled) to 9.1 with 512-point tiles and 7.7 with 256,
+  at the same run time. Clumping and echo typing still hold the full
+  convectivity, so about 7.5 bytes per voxel remains (~6 GB for a CONUS
+  MRMS volume). `eccopy.xr.run(da, tile=...)` keeps a lazily opened
+  DataArray lazy, and `eccopy run --tile N` reads the input file tile by
+  tile.
 - **`min_overlap_for_convective_clumps` other than 1** (`eccopy3d`,
   `eccopy2d_h`). `core/interval_clumping.py` ports TITAN's interval
   clumping from lrose-core's libs/euclid step by step (finding intervals,
