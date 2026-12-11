@@ -342,6 +342,36 @@ place. For a CONUS MRMS volume (3500 x 7000 x 33 levels, 808 million voxels)
 that is roughly 8-15 GB instead of 55-75 GB. Pass `height` (and `temp`) as a
 `(Z,)` profile where they don't vary horizontally; it is used as a view.
 
+## Composites and saving results
+
+`eccopy.products.composite(result, dbz=dbz, heights=z)` gives the 2-D
+fields LROSE's Ecco writes beside its 3-D ones: the composite echo type
+(each column's highest code, which is the 3-D ECCO paper's ECCO-COMP
+priority order), column-maximum convectivity, texture and reflectivity, and
+convective and stratiform tops. `products.convective_dbz(result, dbz)` is
+reflectivity where the echo is convective.
+
+`eccopy.io` writes any result to CF-compliant NetCDF-4 and reads it back
+(`pip install "eccopy[io]"`):
+
+```python
+from eccopy import eccopy3d, io
+from eccopy.params import run_kwargs_from_config
+
+r = eccopy3d.run(dbz, z, y, x, height=z, dtype=np.float32)
+io.write_netcdf(r, "ecco.nc", coords={"z": z, "y": y, "x": x}, dbz=dbz)
+
+back = io.read_netcdf("ecco.nc")
+back.result.echo_type, back.composite.echo_type
+again = eccopy3d.run(dbz, z, y, x, height=z, **run_kwargs_from_config(back.config))
+```
+
+Each file holds the run's full settings (`result.config`, also on every
+result in memory), so the run can be repeated from the file alone.
+`names="lrose"` writes LROSE Ecco's field names (`EchoType3D`,
+`Convectivity3D`, `EchoTypeComp`, ...) or, for curtains, ECCO-V's
+(`ECHO_TYPE_2D`, `CONVECTIVITY`), for direct comparison with their output.
+
 ## Plotting
 
 EccoPy draws no figures. Every output array has the same shape as the
