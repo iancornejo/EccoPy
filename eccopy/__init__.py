@@ -38,6 +38,7 @@ from . import eccopy1d, eccopy2d_v, eccopy2d_h, eccopy3d
 from . import stats
 from . import products
 from . import io
+from . import presets
 from .core.coords import (haversine_distance, latlon_to_xy_spacing,
                           latlon_grid_spacing, resolve_spacing,
                           time_to_distance_km)
@@ -45,6 +46,7 @@ from .core.coords import (haversine_distance, latlon_to_xy_spacing,
 __all__ = [
     "__version__",
     "eccopy1d", "eccopy2d_v", "eccopy2d_h", "eccopy3d", "stats",
+    "products", "io", "presets",
     "haversine_distance", "latlon_to_xy_spacing", "latlon_grid_spacing",
     "resolve_spacing", "time_to_distance_km",
 ]

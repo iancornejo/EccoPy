@@ -67,8 +67,11 @@ def _build_parser() -> argparse.ArgumentParser:
     r.add_argument("--texture-params", type=_json_arg, metavar="JSON|@FILE")
     r.add_argument("--class-params", type=_json_arg, metavar="JSON|@FILE")
     r.add_argument("--vert-params", type=_json_arg, metavar="JSON|@FILE")
-    r.add_argument("--config", help="repeat the run recorded in an EccoPy output (.nc) or a "
-                                    "JSON config; options given here override it")
+    how = r.add_mutually_exclusive_group()
+    how.add_argument("--config", help="repeat the run recorded in an EccoPy output (.nc) or "
+                                      "a JSON config; options given here override it")
+    how.add_argument("--preset", help="start from an instrument preset (see `eccopy presets`); "
+                                      "options given here override it")
     r.add_argument("--height", help="coordinate or variable with heights")
     r.add_argument("--temp", help="coordinate or variable with temperature (deg C)")
     r.add_argument("--melt", help="coordinate or variable with the melt field (eccopy2d_v)")
@@ -94,6 +97,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     i = sub.add_parser("info", help="describe an EccoPy NetCDF file")
     i.add_argument("file")
+    sub.add_parser("presets", help="list the instrument presets")
     return ap
 
 
@@ -105,6 +109,16 @@ def _run(args) -> int:
 
     kwargs: dict = {}
     module = _MODULES[args.module] if args.module else None
+    if args.preset:
+        from . import presets
+        try:
+            preset = presets.get(args.preset)
+        except KeyError as err:
+            raise SystemExit(f"eccopy: {err.args[0]}")
+        if module and module != preset.module:
+            raise SystemExit(f"eccopy: preset {preset.name} is for {preset.module}, not {module}")
+        module = preset.module
+        kwargs.update(preset.kwargs())
     if args.config:
         cfg = _load_config(args.config)
         module = module or cfg.get("module")
@@ -180,6 +194,12 @@ def _info(args) -> int:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _build_parser().parse_args(argv)
+    if args.command == "presets":
+        from . import presets
+        for name in presets.available():
+            pr = presets.get(name)
+            print(f"{name:18s} {pr.module:11s} {pr.instrument}")
+        return 0
     if args.command == "run":
         return _run(args)
     return _info(args)

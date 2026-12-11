@@ -351,6 +351,26 @@ place. For a CONUS MRMS volume (3500 x 7000 x 33 levels, 808 million voxels)
 that is roughly 8-15 GB instead of 55-75 GB. Pass `height` (and `temp`) as a
 `(Z,)` profile where they don't vary horizontally; it is used as a view.
 
+## Presets
+
+`eccopy.presets` holds the settings of the upstream ECCO-V drivers and the
+papers, ready to pass to `run()`:
+
+```python
+from eccopy import eccopy2d_v, presets
+
+presets.available()        # ['apr3', 'cloudnet', 'cloudsat', 'gpm_dpr_3d', 'hcr', ...]
+p = presets.get("cloudnet")
+print(p.source, p.notes)   # where the numbers come from, what they assume
+result = eccopy2d_v.run(dbz, z, t, vel=vel, **p.kwargs())
+```
+
+`presets.dbz_base_for_band("Ka")` gives `dbz_base` for a band (0 dBZ for
+S, C, X and Ku; −10 dBZ for Ka and W), and `presets.window_for_grid(3.0)`
+a texture radius for a coarser horizontal grid, after the 3-D paper's
+Sec. 3f (7 km at 1 km, 12.5 km at 5 km). On the command line,
+`eccopy run in.nc out.nc --var DBZ --preset cloudsat` and `eccopy presets`.
+
 ## Composites and saving results
 
 `eccopy.products.composite(result, dbz=dbz, heights=z)` gives the 2-D
