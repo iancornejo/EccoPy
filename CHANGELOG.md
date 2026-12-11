@@ -6,6 +6,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Continuous integration**: `.github/workflows/tests.yml` runs the fast
+  suite on Python 3.10–3.13 for every pull request and push to `main`
+  (Numba's cache kept between runs with identical sources), and the slow
+  tests on Python 3.12.
+- **`benchmarks/run_benchmarks.py`**: time and peak memory of every module
+  on fixed, seeded synthetic cases (float64 and float32; 3-D also without
+  texture and tiled), one process per case after Numba is warmed up, so the
+  numbers quoted in a CHANGELOG can be reproduced. On this machine: 2-D-V
+  176 × 7900 0.77 s / 40 B per point (float32 24); 2-D-H 1750 × 3500
+  0.94 s / 37 (float32 22); 3-D 33 × 700 × 1000 1.75 s / 20 (float32
+  without texture 8.8, and 7.2 tiled at 256).
 - **`examples/example_gpm_dpr_3d.py`**: the 3-D paper's GPM comparison
   for one DPR granule. Reads 2A-DPR or 2A-Ku files of version 7 (FS group)
   or 6 (NS group) with h5py, resamples the swath to the paper's

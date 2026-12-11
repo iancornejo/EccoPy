@@ -1,0 +1,48 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    env:
+      NUMBA_CACHE_DIR: ${{ github.workspace }}/.numba-cache
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      # Numba keys its cache on each source file's size and modification
+      # time. A fresh checkout gets new times, so give every file the same
+      # one; the cache below is only reused for exactly the same sources.
+      - name: Fix source times for Numba's cache
+        run: find eccopy -name "*.py" -exec touch -t 202001010000 {} +
+      - uses: actions/cache@v4
+        with:
+          path: .numba-cache
+          key: numba-${{ runner.os }}-py${{ matrix.python-version }}-${{ hashFiles('eccopy/**/*.py', 'pyproject.toml') }}
+      - name: Install
+        run: python -m pip install -e ".[dev,xarray]" h5py
+      - name: Tests
+        run: python -m pytest -m "not slow" -q -p no:cacheprovider
+
+  slow:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: python -m pip install -e ".[dev,xarray,plot]" h5py
+      - name: Slow tests (wheel build, examples end to end)
+        run: python -m pytest -m slow -q -p no:cacheprovider
