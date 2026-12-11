@@ -36,6 +36,7 @@ __version__ = "1.1.0"
 
 from . import eccopy1d, eccopy2d_v, eccopy2d_h, eccopy3d
 from . import stats
+from . import products
 from .core.coords import (haversine_distance, latlon_to_xy_spacing,
                           latlon_grid_spacing, resolve_spacing,
                           time_to_distance_km)
