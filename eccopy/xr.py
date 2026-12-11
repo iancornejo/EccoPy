@@ -124,7 +124,7 @@ def _coord(da, dim):
 
 
 def run(da, module: Optional[str] = None, *, height=None, temp=None, melt=None,
-        topo=None, terrain_ht=None, vel=None, keep_dbz: bool = False, composites: bool = True,
+        topo=None, terrain_ht=None, vel=None, elevation=None, keep_dbz: bool = False, composites: bool = True,
         convective_dbz: bool = False, names: str = "eccopy", **run_kwargs: Any):
     """
     Run an EccoPy module on a DataArray of reflectivity (dBZ) and return
@@ -137,8 +137,8 @@ def run(da, module: Optional[str] = None, *, height=None, temp=None, melt=None,
 
     module = module or _infer_module(da)
     dims = da.dims
-    if vel is not None and module != "eccopy2d_v":
-        raise ValueError(f"vel is used by eccopy2d_v only, not {module}")
+    if (vel is not None or elevation is not None) and module != "eccopy2d_v":
+        raise ValueError(f"vel and elevation are used by eccopy2d_v only, not {module}")
     dbz = np.asarray(da.values)
     if dbz.dtype not in (np.float32, np.float64):
         dbz = dbz.astype(np.float64)
@@ -154,7 +154,7 @@ def run(da, module: Optional[str] = None, *, height=None, temp=None, melt=None,
         topo_arr = _field(topo, da, km=True)
         result = eccopy2d_v.run(dbz, z, x, height=h, melt=_field(melt, da),
                                 temp=_field(temp, da), topo=topo_arr, vel=_field(vel, da),
-                                **run_kwargs)
+                                elevation=_field(elevation, da), **run_kwargs)
     elif module == "eccopy2d_h":
         cy, cx = _coord(da, dims[0]), _coord(da, dims[1])
         if _is_degrees(dims[0], cy) and _is_degrees(dims[1], cx):

@@ -73,6 +73,10 @@ def _build_parser() -> argparse.ArgumentParser:
     r.add_argument("--temp", help="coordinate or variable with temperature (deg C)")
     r.add_argument("--melt", help="coordinate or variable with the melt field (eccopy2d_v)")
     r.add_argument("--topo", help="coordinate or variable with terrain height (eccopy2d_v)")
+    r.add_argument("--elevation", help="eccopy2d_v: ray elevation angle, degrees - a variable "
+                                       "with one value per column, or a number")
+    r.add_argument("--first-gate", type=int, help="eccopy2d_v: row of the gate next to the "
+                                                  "radar (0 = first); with --elevation")
     r.add_argument("--vel", help="variable with radial velocity, m/s (eccopy2d_v): combine "
                                  "reflectivity and velocity texture")
     r.add_argument("--terrain-ht", help="variable with terrain height (eccopy3d)")
@@ -106,6 +110,8 @@ def _run(args) -> int:
         module = module or cfg.get("module")
         if cfg.get("velocity") and not args.vel:
             raise SystemExit("eccopy: that run used radial velocity; give it with --vel")
+        if cfg.get("first_gate") is not None and not args.elevation:
+            raise SystemExit("eccopy: that run used the near-radar check; give --elevation")
         kwargs.update(run_kwargs_from_config(cfg))
     if args.window:
         kwargs["window"] = WindowSpec.from_string(args.window)
@@ -122,6 +128,8 @@ def _run(args) -> int:
             base = kwargs.get(key)
             merged = dict(base.to_dict() if base is not None else {}, **opt)
             kwargs[key] = cls.from_dict(merged)
+    if args.first_gate is not None:
+        kwargs["first_gate"] = args.first_gate
     if args.n_threads:
         kwargs["n_threads"] = args.n_threads
     if args.no_texture:
@@ -136,6 +144,12 @@ def _run(args) -> int:
                 fields[key] = ds_in[opt].load() if opt in ds_in else opt
         if args.no_height:
             fields["height"] = False
+        if args.elevation:
+            try:
+                fields["elevation"] = float(args.elevation)
+            except ValueError:
+                el = args.elevation
+                fields["elevation"] = ds_in[el].load() if el in ds_in else el
     module = module or exr._infer_module(da)
     for key in ("return_texture",):
         if module != "eccopy3d":

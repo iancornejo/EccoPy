@@ -108,7 +108,9 @@ def run(dbz: Union[np.ndarray, list],
         remove_surface_echo: bool = False,
         return_intermediates: bool = False,
         dtype=np.float64,
-        vel: Optional[Union[np.ndarray, list]] = None) -> Result2DV:
+        vel: Optional[Union[np.ndarray, list]] = None,
+        elevation: Optional[Union[float, np.ndarray, list]] = None,
+        first_gate: Optional[int] = None) -> Result2DV:
     """
     Run EccoPy-2D-V: texture -> convectivity -> classification.
 
@@ -192,6 +194,22 @@ def run(dbz: Union[np.ndarray, list],
         and TVEL by 5 m/s. Velocity is not masked by `remove_surface_echo`,
         matching the driver. The texture is returned as
         `Result2DV.vel_texture`.
+    elevation : float or array-like, shape (X,), optional
+        Ray elevation angle of each column, degrees (+90 zenith, -90
+        nadir); a scalar applies to every column. With `first_gate`,
+        enables f_classSub.m's near-radar check for airborne and
+        vertically pointing radars: a convective area with more than 10
+        pixels in the first gate - not counting those within 500 m of the
+        ground on upward rays - is given code 30, convective without a
+        sub-type, as its full vertical extent is not observed. Shallow and
+        mid areas always get the check; elevated and deep areas only when
+        the median elevation of their columns is above 0. Used only with
+        sub-classification (`height`, `melt` and `temp`).
+    first_gate : int, optional
+        Row of the range gate next to the radar, a Python index (negative
+        counts from the end). The ECCO-V APR-3 and Cloudnet drivers use
+        their first row (firstGate=1 in MATLAB, row 0 here). Give with
+        `elevation`.
 
     Returns
     -------
@@ -305,12 +323,33 @@ def run(dbz: Union[np.ndarray, list],
         dtype=out_dtype,
     )
 
+    # f_classSub.m's near-radar check (code 30) takes the ray elevation
+    # angles and the row next to the radar together.
+    if (elevation is None) != (first_gate is None):
+        raise ValueError("elevation and first_gate go together: give both or neither")
+    elev_arr = first_row = None
+    if elevation is not None:
+        if height is None or melt is None or temp is None:
+            raise ValueError("elevation and first_gate apply to sub-classification only; "
+                             "give height, melt and temp too")
+        elev_arr = np.asarray(elevation, dtype=float)
+        if elev_arr.ndim == 0:
+            elev_arr = np.full(nx, float(elev_arr))
+        elif elev_arr.shape != (nx,):
+            raise ValueError(f"elevation must be a scalar or shape (X,) = ({nx},); "
+                             f"got {elev_arr.shape}")
+        first_row = int(first_gate)
+        if not -nz <= first_row < nz:
+            raise ValueError(f"first_gate {first_gate} is outside the {nz} rows")
+        first_row %= nz
+
     # Sub-classification needs all three inputs; a partial subset returns
     # basic codes. See the module docstring.
     config = run_config(
         "eccopy2d_v", window=window_to_config(window, None), coord_mode=coord_mode,
         kernel_mode=kernel_mode, dtype=out_dtype, texture_params=tp, class_params=cp,
         remove_surface_echo=bool(remove_surface_echo), velocity=vel is not None,
+        first_gate=None if first_gate is None else int(first_gate),
     )
     if height is None or melt is None or temp is None:
         return Result2DV(echo_type=echo_basic, convectivity=conv, texture=texture,
@@ -334,6 +373,8 @@ def run(dbz: Union[np.ndarray, list],
         topo=topo_arr,
         melt=melt_arr,
         temp=temp_arr,
+        elev=elev_arr,
+        first_row=first_row,
         surf_alt_lim=cp.surf_alt_lim,
         dtype=out_dtype,
     )
