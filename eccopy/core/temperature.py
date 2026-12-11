@@ -6,6 +6,7 @@ isotherm_height()  - port of Ecco::_computeHts from Ecco.cc
 
 from __future__ import annotations
 import numpy as np
+from numpy.typing import ArrayLike
 from numba import njit
 
 
@@ -196,7 +197,7 @@ def melt_layer_from_temp(temp_2d: np.ndarray) -> np.ndarray:
     return melt
 
 
-def broadcast_temp_field(temp: np.ndarray, target_shape: tuple,
+def broadcast_temp_field(temp: ArrayLike, target_shape: tuple,
                          copy: bool = True) -> np.ndarray:
     """
     Accept a temperature field given either as a full field matching the

@@ -109,7 +109,7 @@ def echo_type_fractions(echo_type: np.ndarray) -> dict:
     echo_type = np.asarray(echo_type, dtype=float)
     valid = _valid_mask(echo_type)
     n_valid = int(np.sum(valid))
-    out = {"n_valid": n_valid}
+    out: dict = {"n_valid": n_valid}
     for cat in ("stratiform", "mixed", "convective"):
         mask = _mask_for(echo_type, cat)
         out[cat] = float(np.sum(mask)) / n_valid if n_valid > 0 else float("nan")

@@ -70,7 +70,7 @@ internally on every call.
 
 from __future__ import annotations
 from dataclasses import dataclass, field
-from typing import Optional, Union
+from typing import Optional, Union, cast
 
 import numpy as np
 
@@ -94,7 +94,7 @@ class Result2DH:
     echo_type:       np.ndarray   # shape (Y, X), int  {1=Strat, 2=Mixed, 3=Conv}
     convectivity:    np.ndarray   # shape (Y, X), float
     texture:         np.ndarray   # shape (Y, X), float
-    fraction_active: np.ndarray   # shape (Y, X), float  (echo coverage fraction)
+    fraction_active: Optional[np.ndarray]   # shape (Y, X), float  (echo coverage fraction)
     n_clumps:        int
     # Physical radius (km) of the texture window actually used, resolved
     # from the `window` argument against the grid spacing. Available for
@@ -225,7 +225,7 @@ def prepare_grid(coords_y: Union[np.ndarray, list],
         if window.is_pixel:
             # Convert pixel radius to km using median spacing
             med_sp = float(np.nanmedian(np.stack([sp_y, sp_x])))
-            radius_km = window.size * med_sp
+            radius_km = cast(int, window.size) * med_sp
         else:
             if window.base_kind != "length_m":
                 raise ValueError(

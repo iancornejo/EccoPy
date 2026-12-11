@@ -128,8 +128,8 @@ _DISK_DECOMP_DIR = str(Path(__file__).parent / "data" / "disk_decomp")
 # folders actually ship with an installed copy of eccopy, not just exist
 # in a development checkout.
 
-_disk_cache = {}
-_decomp_cache = {}
+_disk_cache: dict = {}
+_decomp_cache: dict = {}
 
 
 def _disk(radius: int) -> np.ndarray:
@@ -962,12 +962,12 @@ def set_echo_type_3d(convectivity: np.ndarray,
 
         strat_mask = has_conv & ~mixed_mask
         if use_height:
-            ht = height_km[iz]
+            ht = height_km[iz]  # type: ignore[index]  # use_height: height_km is set
             et[strat_mask & (ht <= shallow_bnd)] = CATEGORY_STRATIFORM_LOW
             et[strat_mask & (ht >= deep_bnd)] = CATEGORY_STRATIFORM_HIGH
             et[strat_mask & (ht > shallow_bnd) & (ht < deep_bnd)] = CATEGORY_STRATIFORM_MID
         elif use_temp:
-            tt = temp[iz]
+            tt = temp[iz]  # type: ignore[index]  # use_temp: temp is set
             et[strat_mask & (tt >= shallow_threshold_temp)] = CATEGORY_STRATIFORM_LOW
             et[strat_mask & (tt < shallow_threshold_temp)
                & (tt >= deep_threshold_temp)] = CATEGORY_STRATIFORM_MID

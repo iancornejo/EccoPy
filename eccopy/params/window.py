@@ -30,7 +30,7 @@ Resolution
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Tuple, Union
+from typing import Tuple, Union, cast
 
 import numpy as np
 
@@ -119,7 +119,7 @@ class WindowSpec:
         """
         spacing = np.asarray(spacing, dtype=float)
         if self._is_pixel:
-            return np.full(spacing.shape, int(self.size), dtype=int)
+            return np.full(spacing.shape, int(cast(int, self.size)), dtype=int)
 
         with np.errstate(divide="ignore", invalid="ignore"):
             radius = self._base_value / spacing
@@ -129,7 +129,7 @@ class WindowSpec:
     def pixel_radius(self, spacing: np.ndarray, index: int) -> int:
         """Resolve this window to a single integer pixel radius at `index`."""
         if self._is_pixel:
-            return int(self.size)
+            return int(cast(int, self.size))
         s = float(np.asarray(spacing).reshape(-1)[index])
         if not np.isfinite(s) or s <= 0:
             return 0
@@ -138,14 +138,14 @@ class WindowSpec:
     def __repr__(self) -> str:
         if self._is_pixel:
             return f"WindowSpec({self.size})"
-        return f"WindowSpec({self.size[0]}, {self.size[1]!r})"
+        return f"WindowSpec({cast(tuple, self.size)[0]}, {cast(tuple, self.size)[1]!r})"
 
     def __str__(self) -> str:
         """'7' for a pixel radius, '7 km' / '15 min' for a physical one;
         WindowSpec.from_string() reads either back."""
         if self._is_pixel:
             return str(self.size)
-        return f"{self.size[0]:g} {self.size[1]}"
+        return f"{cast(tuple, self.size)[0]:g} {cast(tuple, self.size)[1]}"
 
     # ------------------------------------------------------------------
     # Round trips (dict / JSON / string)
@@ -153,8 +153,8 @@ class WindowSpec:
     def to_dict(self) -> dict:
         """{'pixels': 7} or {'value': 7.0, 'unit': 'km'}."""
         if self._is_pixel:
-            return {"pixels": int(self.size)}
-        return {"value": float(self.size[0]), "unit": str(self.size[1])}
+            return {"pixels": int(cast(int, self.size))}
+        return {"value": float(cast(tuple, self.size)[0]), "unit": str(cast(tuple, self.size)[1])}
 
     @classmethod
     def from_dict(cls, d: dict) -> "WindowSpec":

@@ -19,3 +19,6 @@ htmlcov/
 # Environments
 .venv/
 venv/
+
+# MkDocs build output
+site/

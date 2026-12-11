@@ -6,6 +6,19 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **An API reference site**: `mkdocs.yml` and `docs/` build the README,
+  an API page per module from the docstrings (mkdocstrings) and the
+  CHANGELOG; `.github/workflows/docs.yml` publishes it with GitHub Pages
+  on every push to `main` (Pages must be set to "GitHub Actions" in the
+  repository settings). `pip install -e ".[docs]"`, then `mkdocs serve`.
+- **Type information for users**: a `py.typed` marker (PEP 561), shipped in
+  the wheel, so type checkers read EccoPy's annotations. `mypy` passes on
+  the package (settings in `pyproject.toml`; CI runs it). The pass fixed
+  annotations only, no behaviour: `haversine_distance` accepts arrays,
+  `texture_to_convectivity_linear(out=)` is optional, `eccopy3d.run`'s
+  `dbz` is any array-like (sliceable with `tile=`), and
+  `Result3D`/`Result2DH.fraction_active` may be None (it is when read
+  back from some files).
 - **Continuous integration**: `.github/workflows/tests.yml` runs the fast
   suite on Python 3.10–3.13 for every pull request and push to `main`
   (Numba's cache kept between runs with identical sources), and the slow

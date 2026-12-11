@@ -145,7 +145,8 @@ def composite(result, dbz: Optional[np.ndarray] = None,
     int_codes = echo.dtype.kind in "iu"
 
     comp = np.zeros(plane, dtype=np.int16)
-    conv_top = strat_top = None
+    conv_top: Optional[np.ndarray] = None
+    strat_top: Optional[np.ndarray] = None
     if heights is not None:
         level_h = _level_heights(heights, nz, plane)
         conv_top = np.full(plane, -np.inf)
@@ -158,13 +159,15 @@ def composite(result, dbz: Optional[np.ndarray] = None,
             is_conv = (((codes >= CATEGORY_CONVECTIVE_SHALLOW) & (codes <= CATEGORY_CONVECTIVE_DEEP))
                        | (codes == CATEGORY_CONVECTIVE))
             is_strat = (codes >= CATEGORY_STRATIFORM_LOW) & (codes <= CATEGORY_STRATIFORM_HIGH)
+            assert conv_top is not None and strat_top is not None
             np.maximum(conv_top, np.where(is_conv, h, -np.inf), out=conv_top)
             np.maximum(strat_top, np.where(is_strat, h, -np.inf), out=strat_top)
 
     conv_comp = _column_max(np.asarray(result.convectivity))
+    assert conv_comp is not None
     tex = getattr(result, "texture", None)
     tex_comp = _column_max(np.asarray(tex)) if tex is not None else None
-    if conv_top is not None:
+    if conv_top is not None and strat_top is not None:
         conv_top[np.isneginf(conv_top)] = np.nan
         strat_top[np.isneginf(strat_top)] = np.nan
 

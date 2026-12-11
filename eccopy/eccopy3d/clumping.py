@@ -295,14 +295,14 @@ def find_clumps_3d(convectivity: np.ndarray,
         if n_clumps == 0:
             return []
         bboxes = find_objects(labeled, max_label=n_clumps)
-        clumps = []
+        fallback: List[dict] = []
         for cid, lbox in enumerate(bboxes, start=1):
             if lbox is None:
                 continue
             clump = _geom_for_mask(labeled[lbox] == cid, _shift(crop, lbox))
             if clump['volume_km3'] >= min_vol_km3:
-                clumps.append(clump)
-        return clumps
+                fallback.append(clump)
+        return fallback
 
     # ------------------------------------------------------------
     # Stage 1: primary envelope clumping

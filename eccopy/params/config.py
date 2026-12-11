@@ -27,7 +27,7 @@ from .texture_params import TextureParams
 from .classification_params import ClassificationParams
 from .vertical_params import VerticalParams
 
-_PARAM_CLASSES = {
+_PARAM_CLASSES: dict = {
     "texture_params": TextureParams,
     "class_params": ClassificationParams,
     "vert_params": VerticalParams,
