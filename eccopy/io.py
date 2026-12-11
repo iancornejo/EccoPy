@@ -166,6 +166,139 @@ def _chunks(shape: tuple) -> tuple:
     return (min(shape[0], 65536),) if shape else ()
 
 
+@dataclass
+class _Var:
+    """One variable to write: its file name, EccoPy name, data, dims, attrs."""
+    name: str
+    eccopy_name: str
+    data: np.ndarray
+    dims: tuple
+    attrs: dict
+    is_echo: bool = False
+
+
+def _collect(result, *, coords=None, dims=None, coord_units=None, lat=None, lon=None,
+             dbz=None, heights=None, composites=True, convective_dbz=False,
+             names="eccopy"):
+    """
+    Everything write_netcdf() and eccopy.xr.to_dataset() write, independent
+    of the library that writes it: (module, data variables, coordinate
+    variables, global attributes). Echo-type data stay as the result holds
+    them (int16 with 0, or float with NaN); writers store them as int8
+    with fill value 0.
+    """
+    if names not in ("eccopy", "lrose"):
+        raise ValueError(f"names must be 'eccopy' or 'lrose', got {names!r}")
+    module = _module_of(result)
+    echo = np.asarray(result.echo_type)
+    dims = tuple(dims) if dims is not None else DEFAULT_DIMS[module]
+    if len(dims) != echo.ndim:
+        raise ValueError(f"{len(dims)} dims {dims} for a {echo.ndim}-D result")
+    coords = dict(coords or {})
+    coord_units = dict(coord_units or {})
+    rename = _LROSE[module] if names == "lrose" else {}
+
+    fields: dict = {}
+    for name in _RESULT_ARRAYS:
+        arr = getattr(result, name, None)
+        if arr is None:
+            continue
+        arr = np.asarray(arr)
+        if name in ("fitted_dbz", "detrended_dbz") and module == "eccopy3d":
+            lv = getattr(result, "intermediate_levels", None)
+            fields[name] = (arr, ("level_index",) + dims[1:])
+            if lv is not None:
+                coords.setdefault("level_index", np.asarray(lv))
+                coord_units.setdefault("level_index", "1")
+            continue
+        fields[name] = (arr, dims if arr.ndim == echo.ndim else dims[1:])
+    if dbz is not None:
+        dbz = np.asarray(dbz)
+        if dbz.shape != echo.shape:
+            raise ValueError(f"dbz shape {dbz.shape} != echo_type shape {echo.shape}")
+        fields["dbz"] = (dbz, dims)
+        if convective_dbz:
+            fields["convective_dbz"] = (products.convective_dbz(result, dbz), dims)
+    elif convective_dbz:
+        raise ValueError("convective_dbz=True needs dbz")
+    if composites and module in ("eccopy3d", "eccopy2d_v"):
+        if heights is None and dims[0] in coords:
+            heights = coords[dims[0]]
+        comp = products.composite(result, dbz=dbz, heights=heights)
+        for out_name, comp_name in _COMPOSITE_FIELDS.items():
+            arr = getattr(comp, comp_name)
+            if arr is not None:
+                fields[out_name] = (np.asarray(arr), dims[1:])
+
+    # horizontal axes, for lat/lon: (y, x) for eccopy3d and eccopy2d_h, the
+    # along-curtain axis for eccopy2d_v and the only axis for eccopy1d
+    horiz = dims[1:] if module == "eccopy3d" else dims if module == "eccopy2d_h" else dims[-1:]
+
+    coord_vars = []
+    for d, values in coords.items():
+        values = np.asarray(values)
+        if values.dtype.kind == "M":       # datetime64 -> seconds since 1970
+            values = (values - np.datetime64("1970-01-01T00:00:00")) / np.timedelta64(1, "s")
+            coord_units.setdefault(d, "seconds since 1970-01-01 00:00:00")
+        if values.ndim != 1:
+            raise ValueError(f"coordinate {d!r} must be 1-D")
+        if values.dtype.kind not in "fiu":
+            values = values.astype(float)
+        attrs = {"units": coord_units.get(d, "km"),
+                 "long_name": {"z": "height", "y": "y distance", "x": "x distance",
+                               "time": "time", "range": "range"}.get(d, d)}
+        if d == "z":
+            attrs.update(axis="Z", positive="up")
+        coord_vars.append(_Var(d, d, values, (d,), attrs))
+    for name, arr, std in (("lat", lat, "latitude"), ("lon", lon, "longitude")):
+        if arr is None:
+            continue
+        arr = np.asarray(arr, dtype=float)
+        if arr.ndim == 1:
+            vdims = (horiz[0],) if (name == "lat" and len(horiz) == 2) else (horiz[-1],)
+        else:
+            vdims = tuple(horiz)
+        coord_vars.append(_Var(name, name, arr, vdims, {
+            "standard_name": std,
+            "units": "degrees_north" if name == "lat" else "degrees_east"}))
+
+    flags = _flags(echo, module)
+    data_vars = []
+    for name, (arr, fdims) in fields.items():
+        long_name, units = _META[name]
+        attrs = {"long_name": long_name, "eccopy_name": name}
+        is_echo = name in _ECHO_NAMES
+        if is_echo:
+            fv, fm = _BASIC_FLAGS if name == "echo_basic" else flags
+            attrs.update(flag_values=np.array(fv, dtype=np.int8), flag_meanings=fm,
+                         is_discrete="true")
+        elif units is not None:
+            attrs["units"] = units
+        if lat is not None and lon is not None and set(horiz) <= set(fdims):
+            attrs["coordinates"] = "lat lon"
+        data_vars.append(_Var(rename.get(name, name), name, arr, fdims, attrs, is_echo))
+
+    from . import __version__
+    cfg = getattr(result, "config", None) or {}
+    gattrs = {
+        "Conventions": "CF-1.10",
+        "title": "EccoPy echo classification",
+        "source": f"EccoPy {__version__} ({module})",
+        "history": (f"{_dt.datetime.now(_dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} "
+                    "written by EccoPy"),
+        "references": PAPERS,
+        "eccopy_version": __version__,
+        "eccopy_module": module,
+        "eccopy_names": names,
+        "eccopy_config": json.dumps(cfg),
+    }
+    for k in ("n_clumps", "texture_radius"):
+        val = getattr(result, k, None)
+        if val is not None:
+            gattrs[f"eccopy_{k}"] = val
+    return module, data_vars, coord_vars, gattrs
+
+
 def write_netcdf(result, path: Union[str, Path], *,
                  coords: Optional[Mapping[str, Any]] = None,
                  dims: Optional[Sequence[str]] = None,
@@ -188,6 +321,7 @@ def write_netcdf(result, path: Union[str, Path], *,
     path : file to create (overwritten if it exists).
     coords : {dim name: 1-D values}, optional
         Coordinate variables, e.g. {"z": z_km, "y": y_km, "x": x_km}.
+        datetime64 values are written as seconds since 1970.
     dims : dimension names for the result's axes. Default: ("z", "y", "x")
         for eccopy3d, ("z", "x") for eccopy2d_v, ("y", "x") for
         eccopy2d_h and ("x",) for eccopy1d.
@@ -212,139 +346,40 @@ def write_netcdf(result, path: Union[str, Path], *,
     Path of the file written.
     """
     netCDF4 = _netcdf4()
-    if names not in ("eccopy", "lrose"):
-        raise ValueError(f"names must be 'eccopy' or 'lrose', got {names!r}")
-    module = _module_of(result)
-    echo = np.asarray(result.echo_type)
-    dims = tuple(dims) if dims is not None else DEFAULT_DIMS[module]
-    if len(dims) != echo.ndim:
-        raise ValueError(f"{len(dims)} dims {dims} for a {echo.ndim}-D result")
-    coords = dict(coords or {})
-    coord_units = dict(coord_units or {})
-    rename = _LROSE[module] if names == "lrose" else {}
-
-    # --- what to write: EccoPy name -> (array, dims) ---
-    fields: dict = {}
-    for name in _RESULT_ARRAYS:
-        arr = getattr(result, name, None)
-        if arr is None:
-            continue
-        arr = np.asarray(arr)
-        if name in ("fitted_dbz", "detrended_dbz") and module == "eccopy3d":
-            lv = getattr(result, "intermediate_levels", None)
-            fields[name] = (arr, ("level_index",) + dims[1:])
-            if lv is not None:
-                coords.setdefault("level_index", np.asarray(lv))
-                coord_units.setdefault("level_index", "1")
-            continue
-        fdims = dims if arr.ndim == echo.ndim else dims[1:]
-        fields[name] = (arr, fdims)
-    if dbz is not None:
-        dbz = np.asarray(dbz)
-        if dbz.shape != echo.shape:
-            raise ValueError(f"dbz shape {dbz.shape} != echo_type shape {echo.shape}")
-        fields["dbz"] = (dbz, dims)
-        if convective_dbz:
-            fields["convective_dbz"] = (products.convective_dbz(result, dbz), dims)
-    elif convective_dbz:
-        raise ValueError("convective_dbz=True needs dbz")
-    if composites and module in ("eccopy3d", "eccopy2d_v"):
-        if heights is None and dims[0] in coords:
-            heights = coords[dims[0]]
-        comp = products.composite(result, dbz=dbz, heights=heights)
-        for out_name, comp_name in _COMPOSITE_FIELDS.items():
-            arr = getattr(comp, comp_name)
-            if arr is not None:
-                fields[out_name] = (np.asarray(arr), dims[1:])
-
-    # horizontal axes, for lat/lon: (y, x) for eccopy3d and eccopy2d_h, the
-    # along-curtain axis for eccopy2d_v and the only axis for eccopy1d
-    horiz = dims[1:] if module == "eccopy3d" else dims if module == "eccopy2d_h" else dims[-1:]
+    module, data_vars, coord_vars, gattrs = _collect(
+        result, coords=coords, dims=dims, coord_units=coord_units, lat=lat, lon=lon,
+        dbz=dbz, heights=heights, composites=composites,
+        convective_dbz=convective_dbz, names=names)
 
     path = Path(path)
     with netCDF4.Dataset(path, "w", format="NETCDF4") as ds:
-        shape_of = {}
-        for name, (arr, fdims) in fields.items():
-            for d, n in zip(fdims, arr.shape):
-                if shape_of.setdefault(d, n) != n:
-                    raise ValueError(f"dimension {d!r} has length {shape_of[d]} and {n}")
-        for d, n in shape_of.items():
+        sizes: dict = {}
+        for v in data_vars + coord_vars:
+            for d, n in zip(v.dims, v.data.shape):
+                if sizes.setdefault(d, n) != n:
+                    raise ValueError(f"dimension {d!r} has length {sizes[d]} and {n}")
+        for d, n in sizes.items():
             ds.createDimension(d, n)
-
-        for d, values in coords.items():
-            values = np.asarray(values)
-            if values.dtype.kind == "M":       # datetime64 -> seconds since 1970
-                values = (values - np.datetime64("1970-01-01T00:00:00")) / np.timedelta64(1, "s")
-                coord_units.setdefault(d, "seconds since 1970-01-01 00:00:00")
-            if d not in shape_of:
-                if values.ndim != 1:
-                    raise ValueError(f"coordinate {d!r} must be 1-D")
-                ds.createDimension(d, values.shape[0])
-                shape_of[d] = values.shape[0]
-            if values.shape != (shape_of[d],):
-                raise ValueError(f"coordinate {d!r} has shape {values.shape}, dimension {shape_of[d]}")
-            v = ds.createVariable(d, values.dtype if values.dtype.kind in "fiu" else "f8", (d,))
-            v[:] = values
-            v.units = coord_units.get(d, "km")
-            v.long_name = {"z": "height", "y": "y distance", "x": "x distance",
-                           "time": "time", "range": "range"}.get(d, d)
-            if d == "z":
-                v.axis = "Z"
-                v.positive = "up"
-
-        for name, arr, std in (("lat", lat, "latitude"), ("lon", lon, "longitude")):
-            if arr is None:
-                continue
-            arr = np.asarray(arr, dtype=float)
-            vdims = (horiz[0],) if (arr.ndim == 1 and name == "lat" and len(horiz) == 2) else \
-                    (horiz[-1],) if arr.ndim == 1 else tuple(horiz)
-            v = ds.createVariable(name, "f8", vdims, zlib=complevel > 0, complevel=max(complevel, 1))
-            v[:] = arr
-            v.standard_name = std
-            v.units = "degrees_north" if name == "lat" else "degrees_east"
-
-        flags = _flags(echo, module)
-        for name, (arr, fdims) in fields.items():
-            out = rename.get(name, name)
-            long_name, units = _META[name]
+        for v in coord_vars:
+            var = ds.createVariable(v.name, v.data.dtype if v.name not in ("lat", "lon") else "f8",
+                                    v.dims, zlib=complevel > 0 and v.data.ndim > 1,
+                                    complevel=max(complevel, 1))
+            var[:] = v.data
+            var.setncatts(v.attrs)
+        for v in data_vars:
             kw = dict(zlib=complevel > 0, complevel=max(complevel, 1), shuffle=True,
-                      chunksizes=_chunks(arr.shape) if arr.ndim else None)
-            if name in _ECHO_NAMES:
-                v = ds.createVariable(out, "i1", fdims, fill_value=np.int8(0), **kw)
-                v[:] = _as_codes(arr)
-                fv, fm = _BASIC_FLAGS if name == "echo_basic" else flags
-                v.flag_values = np.array(fv, dtype=np.int8)
-                v.flag_meanings = fm
-                v.is_discrete = "true"
+                      chunksizes=_chunks(v.data.shape))
+            if v.is_echo:
+                var = ds.createVariable(v.name, "i1", v.dims, fill_value=np.int8(0), **kw)
+                var[:] = _as_codes(v.data)
             else:
-                dt = arr.dtype if arr.dtype in (np.float32, np.float64) else np.dtype(np.float64)
-                v = ds.createVariable(out, dt, fdims, fill_value=dt.type(np.nan), **kw)
-                v[:] = arr
-                if units is not None:
-                    v.units = units
-            v.long_name = long_name
-            v.eccopy_name = name
-            if lat is not None and lon is not None and set(horiz) <= set(fdims):
-                v.coordinates = "lat lon"
-
-        cfg = getattr(result, "config", None) or {}
-        from . import __version__
-        ds.Conventions = "CF-1.10"
-        ds.title = "EccoPy echo classification"
-        ds.source = f"EccoPy {__version__} ({module})"
-        ds.history = (f"{_dt.datetime.now(_dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} "
-                      "written by eccopy.io.write_netcdf")
-        ds.references = PAPERS
-        ds.eccopy_version = __version__
-        ds.eccopy_module = module
-        ds.eccopy_names = names
-        ds.eccopy_config = json.dumps(cfg)
-        for k in ("n_clumps", "texture_radius"):
-            val = getattr(result, k, None)
-            if val is not None:
-                setattr(ds, f"eccopy_{k}", val)
-        for k, val in (attrs or {}).items():
-            setattr(ds, k, val)
+                dt = v.data.dtype if v.data.dtype in (np.float32, np.float64) else np.dtype(np.float64)
+                var = ds.createVariable(v.name, dt, v.dims, fill_value=dt.type(np.nan), **kw)
+                var[:] = v.data
+            var.setncatts(v.attrs)
+        ds.setncatts(gattrs)
+        if attrs:
+            ds.setncatts(dict(attrs))
     return path
 
 
@@ -385,11 +420,24 @@ def read_netcdf(path: Union[str, Path]) -> NetCDFResult:
         lat = ds.variables["lat"][:] if "lat" in ds.variables else None
         lon = ds.variables["lon"][:] if "lon" in ds.variables else None
 
+    result, composite = _rebuild(module, config, data, attrs, coords)
+    return NetCDFResult(result=result, module=module, config=config, coords=coords,
+                        composite=composite, dbz=data.get("dbz"),
+                        convective_dbz=data.get("convective_dbz"), lat=lat, lon=lon,
+                        attrs=attrs)
+
+
+def _rebuild(module: str, config: dict, data: dict, attrs: dict, coords: dict):
+    """The module's result object (and the composite, if written) from the
+    arrays of a file, keyed by EccoPy name, with echo types as int8 codes."""
     float_type = np.dtype(config.get("dtype", "float64"))
 
     def echo_back(codes):
         if codes is None:
             return None
+        codes = np.asarray(codes)
+        if codes.dtype.kind == "f":       # decoded by xarray: NaN for missing
+            codes = np.where(np.isfinite(codes), codes, 0)
         if module == "eccopy3d":
             return codes.astype(np.int16)
         return np.where(codes == 0, np.nan, codes).astype(float_type)
@@ -426,7 +474,4 @@ def read_netcdf(path: Union[str, Path]) -> NetCDFResult:
             strat_top_km=data.get("strat_top_km"), echo_top_km=data.get("echo_top_km"),
             fraction_active=data.get("fraction_active"),
         )
-    return NetCDFResult(result=result, module=module, config=config, coords=coords,
-                        composite=composite, dbz=data.get("dbz"),
-                        convective_dbz=data.get("convective_dbz"), lat=lat, lon=lon,
-                        attrs=attrs)
+    return result, composite

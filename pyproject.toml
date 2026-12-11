@@ -35,6 +35,7 @@ dependencies = [
 [project.optional-dependencies]
 plot = ["matplotlib>=3.7"]
 io = ["netCDF4>=1.6"]
+xarray = ["xarray>=2023.1", "netCDF4>=1.6"]
 dev = [
     "pytest>=7.4",
     "pytest-cov",

@@ -372,6 +372,18 @@ result in memory), so the run can be repeated from the file alone.
 `Convectivity3D`, `EchoTypeComp`, ...) or, for curtains, ECCO-V's
 (`ECHO_TYPE_2D`, `CONVECTIVITY`), for direct comparison with their output.
 
+With xarray (`pip install "eccopy[xarray]"`), `eccopy.xr.run(da)` runs on a
+DataArray, reading its coordinates and units (lat/lon grids included), and
+returns a Dataset ready for `.to_netcdf()`:
+
+```python
+import xarray as xr
+from eccopy import xr as exr
+
+ds = exr.run(xr.open_dataset("mrms3d.nc")["reflectivity"], dtype=np.float32)
+ds.to_netcdf("ecco.nc")
+```
+
 ## Plotting
 
 EccoPy draws no figures. Every output array has the same shape as the
