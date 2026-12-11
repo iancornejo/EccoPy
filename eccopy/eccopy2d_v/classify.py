@@ -63,7 +63,7 @@ Typical usage
 """
 
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, Union
 
 import numpy as np
@@ -75,6 +75,7 @@ from ..core.convectivity import texture_to_convectivity_linear
 from ..core.classification import class_basic, class_sub_2d
 from ..core.temperature import broadcast_temp_field
 from ..params.window import WindowSpec
+from ..params.config import run_config, window_to_config
 from ..params import TextureParams, ClassificationParams
 
 
@@ -88,6 +89,7 @@ class Result2DV:
     fitted_dbz:    Optional[np.ndarray] = None   # (Z, X) local linear fit at each point
     detrended_dbz: Optional[np.ndarray] = None   # (Z, X) fit removed, re-centred, clipped >= 1
     echo_basic:    Optional[np.ndarray] = None   # (Z, X) basic 1/2/3 codes, pre sub-classification
+    config: Optional[dict] = field(default=None, repr=False)   # the settings run() used; see eccopy.params.config
 
 
 def run(dbz: Union[np.ndarray, list],
@@ -279,10 +281,16 @@ def run(dbz: Union[np.ndarray, list],
 
     # Sub-classification needs all three inputs; a partial subset returns
     # basic codes. See the module docstring.
+    config = run_config(
+        "eccopy2d_v", window=window_to_config(window, None), coord_mode=coord_mode,
+        kernel_mode=kernel_mode, dtype=out_dtype, texture_params=tp, class_params=cp,
+        remove_surface_echo=bool(remove_surface_echo),
+    )
     if height is None or melt is None or temp is None:
         return Result2DV(echo_type=echo_basic, convectivity=conv, texture=texture,
                           fitted_dbz=fitted_dbz, detrended_dbz=detrended_dbz,
-                          echo_basic=echo_basic if return_intermediates else None)
+                          echo_basic=echo_basic if return_intermediates else None,
+                          config=config)
 
     # f_classSub.m works in metres throughout (`data.Z .* 1000`), so
     # class_sub_2d does too. EccoPy's public contract is km; convert once
@@ -306,4 +314,5 @@ def run(dbz: Union[np.ndarray, list],
 
     return Result2DV(echo_type=echo_sub, convectivity=conv, texture=texture,
                       fitted_dbz=fitted_dbz, detrended_dbz=detrended_dbz,
-                      echo_basic=echo_basic if return_intermediates else None)
+                      echo_basic=echo_basic if return_intermediates else None,
+                      config=config)

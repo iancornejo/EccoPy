@@ -34,7 +34,7 @@ Typical usage
 
 from __future__ import annotations
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, Union
 
 import numpy as np
@@ -46,6 +46,7 @@ from ..core.classification import set_echo_type_3d
 from ..core.temperature import broadcast_temp_field
 from ..eccopy3d.clumping import find_clumps_3d
 from ..params.window import WindowSpec
+from ..params.config import run_config, window_to_config
 from ..params import TextureParams, ClassificationParams, VerticalParams
 
 
@@ -74,6 +75,7 @@ class Result3D:
     fitted_dbz:    Optional[np.ndarray] = None   # shape (len(levels), Y, X)
     detrended_dbz: Optional[np.ndarray] = None   # shape (len(levels), Y, X)
     intermediate_levels: Optional[np.ndarray] = None   # the Z-indices fitted_dbz/detrended_dbz correspond to
+    config: Optional[dict] = field(default=None, repr=False)   # the settings run() used; see eccopy.params.config
 
 
 def run(dbz: Union[np.ndarray, list],
@@ -458,4 +460,10 @@ def run(dbz: Union[np.ndarray, list],
         fitted_dbz=fitted_dbz,
         detrended_dbz=detrended_dbz,
         intermediate_levels=intermediate_levels,
+        config=run_config(
+            "eccopy3d", window=window_to_config(window, "km"), coord_mode=coord_mode,
+            kernel_mode=kernel_mode, dtype=out_dtype, texture_params=tp, class_params=cp,
+            vert_params=vp, return_texture=bool(return_texture),
+            texture_radius_km=float(radius_km),
+        ),
     )

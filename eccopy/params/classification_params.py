@@ -6,9 +6,11 @@ entirely (MATLAB ECCO-V's f_classBasic.m) -- confirmed against that source.
 from __future__ import annotations
 from dataclasses import dataclass
 
+from ._serialize import _Serializable
+
 
 @dataclass
-class ClassificationParams:
+class ClassificationParams(_Serializable):
     """
     Parameters controlling basic and sub-classification.
     Most defaults are taken directly from ConvStratFinder constructor in

@@ -74,7 +74,7 @@ Typical usage
 """
 
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, Union
 
 import numpy as np
@@ -85,6 +85,7 @@ from ..core.texture import (refl_texture_1d, refl_texture_1d_with_fit,
 from ..core.convectivity import texture_to_convectivity_linear
 from ..core.classification import class_basic, filter_short_convective_runs_1d
 from ..params.window import WindowSpec
+from ..params.config import run_config, window_to_config
 from ..params import TextureParams, ClassificationParams
 
 
@@ -99,6 +100,7 @@ class Result1D:
     # refl_texture_1d_with_fit() docstring for exactly what these are.
     fitted_dbz:    Optional[np.ndarray] = None   # shape (N,) - local linear-fit value at each point
     detrended_dbz: Optional[np.ndarray] = None   # shape (N,) - fit removed + re-centred, clipped >= 1
+    config: Optional[dict] = field(default=None, repr=False)   # the settings run() used; see eccopy.params.config
 
 
 def _resolve_base_spacing(window: Union[WindowSpec, int, None],
@@ -279,5 +281,11 @@ def run(dbz: Union[np.ndarray, list],
         echo = filter_short_convective_runs_1d(
             echo, spacing_base_len, min_len_base, demote_to=2)
 
+    config = run_config(
+        "eccopy1d", window=window_to_config(window, None), coord_mode=coord_mode,
+        kernel_mode=kernel_mode, dtype=out_dtype, texture_params=tp, class_params=cp,
+        min_convective_length=window_to_config(min_convective_length, None),
+    )
     return Result1D(echo_type=echo, convectivity=conv, texture=texture,
-                    fitted_dbz=fitted_dbz, detrended_dbz=detrended_dbz)
+                    fitted_dbz=fitted_dbz, detrended_dbz=detrended_dbz,
+                    config=config)

@@ -6,6 +6,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Every result carries the settings that produced it**, as `result.config`:
+  the EccoPy version, the module, the window, coordinate and kernel modes,
+  the dtype, every parameter object and each option that changes results
+  (not `n_threads` or other settings that don't). It is plain, JSON-safe
+  data, and `eccopy.params.run_kwargs_from_config(result.config)` turns it
+  back into keyword arguments that repeat the run exactly.
+- `to_dict()`, `from_dict()`, `to_json()` and `from_json()` on
+  `TextureParams`, `ClassificationParams`, `VerticalParams` and
+  `WindowSpec`; `from_dict()` rejects unknown keys and still validates.
+  `WindowSpec.from_string()` reads `'7 km'`, `'15min'` or `'5'` (pixels),
+  and `str(window)` writes the same form.
 - **`dtype=np.float32` for `eccopy1d.run()`, `eccopy2d_v.run()` and
   `eccopy3d.run()`**, as `eccopy2d_h.run()` has had since 1.1 (and for
   `refl_texture_1d()`, `class_basic()` and `class_sub_2d()`). Float outputs

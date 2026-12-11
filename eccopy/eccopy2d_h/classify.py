@@ -82,6 +82,7 @@ from ..core.convectivity import texture_to_convectivity_linear
 from ..core.classification import assign_echo_type_2d
 from ..eccopy2d_h.clumping import find_clumps_2d
 from ..params.window import WindowSpec
+from ..params.config import run_config, window_to_config
 from ..params import TextureParams, ClassificationParams
 
 _DEFAULT_WINDOW = WindowSpec((7, 'km'))
@@ -105,6 +106,7 @@ class Result2DH:
     # this is SLOW, a plain Python double loop over every grid point).
     fitted_dbz:    Optional[np.ndarray] = None   # shape (Y, X)
     detrended_dbz: Optional[np.ndarray] = None   # shape (Y, X)
+    config: Optional[dict] = field(default=None, repr=False)   # the settings run() used; see eccopy.params.config
 
 
 @dataclass(frozen=True, eq=False)
@@ -458,4 +460,10 @@ def run(dbz: Union[np.ndarray, list],
         texture_radius=radius_km,
         fitted_dbz=fitted_dbz,
         detrended_dbz=detrended_dbz,
+        config=run_config(
+            "eccopy2d_h", window=window_to_config(grid.window, "km"),
+            coord_mode=grid.coord_mode, kernel_mode=grid.kernel_mode, dtype=out_dtype,
+            texture_params=tp, class_params=cp, min_convective_area=min_convective_area,
+            texture_radius_km=float(radius_km),
+        ),
     )

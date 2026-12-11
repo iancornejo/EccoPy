@@ -4,9 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
+from ._serialize import _Serializable
+
 
 @dataclass
-class TextureParams:
+class TextureParams(_Serializable):
     """
     Parameters controlling texture calculation.
 

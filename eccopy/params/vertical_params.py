@@ -4,9 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from ._serialize import _Serializable
+
 
 @dataclass
-class VerticalParams:
+class VerticalParams(_Serializable):
     """
     Vertical level / temperature threshold parameters.
 
