@@ -103,3 +103,19 @@ optimistic.
 pytest eccopy/tests/ -q                 # fast, ~10-15s, run this normally
 pytest eccopy/tests/ -q -m slow         # includes building a real wheel; slower
 ```
+
+GitHub Actions runs the fast suite on Python 3.10 to 3.13 for every pull
+request and push to `main`, and the slow tests (the wheel build and every
+example end to end) on Python 3.12; see `.github/workflows/tests.yml`.
+
+## Benchmarks
+
+```bash
+python benchmarks/run_benchmarks.py           # every module, standard synthetic cases
+python benchmarks/run_benchmarks.py 3d        # just the 3-D cases
+```
+
+prints a table of run time and peak memory per case, each measured in its
+own process after Numba is warmed up. The cases are fixed and seeded, so a
+CHANGELOG entry that quotes speed or memory can say which case it used and
+anyone can rerun it on the same machine.
