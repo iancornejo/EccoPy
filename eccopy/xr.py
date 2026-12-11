@@ -139,9 +139,14 @@ def run(da, module: Optional[str] = None, *, height=None, temp=None, melt=None,
     dims = da.dims
     if (vel is not None or elevation is not None) and module != "eccopy2d_v":
         raise ValueError(f"vel and elevation are used by eccopy2d_v only, not {module}")
-    dbz = np.asarray(da.values)
-    if dbz.dtype not in (np.float32, np.float64):
-        dbz = dbz.astype(np.float64)
+    if module == "eccopy3d" and run_kwargs.get("tile") is not None:
+        # Tiled: eccopy3d reads the DataArray a tile at a time, so a lazily
+        # opened file is never loaded whole.
+        dbz = da
+    else:
+        dbz = np.asarray(da.values)
+        if dbz.dtype not in (np.float32, np.float64):
+            dbz = dbz.astype(np.float64)
 
     if module == "eccopy1d":
         result = eccopy1d.run(dbz, _as_km_or_seconds(dims[0], _coord(da, dims[0])), **run_kwargs)

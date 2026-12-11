@@ -41,6 +41,7 @@ import numpy as np
 
 from ..core.coords import resolve_spacing
 from ..core.texture import refl_texture_2d, _as_float_array, _resolve_dtype
+from .tiles import tiled_texture
 from ..core.convectivity import texture_to_convectivity_linear
 from ..core.classification import set_echo_type_3d
 from ..core.temperature import broadcast_temp_field
@@ -95,7 +96,8 @@ def run(dbz: Union[np.ndarray, list],
         return_intermediates: bool = False,
         levels: Optional[Union[list, np.ndarray]] = None,
         dtype=np.float64,
-        return_texture: bool = True) -> Result3D:
+        return_texture: bool = True,
+        tile: Optional[Union[int, tuple]] = None) -> Result3D:
     """
     Run EccoPy-3D: 2D radial texture → convectivity → 3D clumping →
     echo type classification.
@@ -178,17 +180,37 @@ def run(dbz: Union[np.ndarray, list],
         False converts texture into convectivity in place and returns
         texture=None, so only one float array per voxel exists. The
         convectivity is the same.
+    tile : int or (int, int), optional
+        Compute texture, convectivity and echo tops in horizontal tiles of
+        this many (Y, X) points, each read with a halo as wide as the
+        texture window, so the result is identical to an untiled run. In
+        this mode `dbz` may be any array-like that can be sliced, such as a
+        netCDF4 or h5py variable, a zarr array, a lazily loaded xarray
+        DataArray or a numpy memmap: only one tile and its halo is read
+        at a time, so the full reflectivity volume never has to be in
+        memory. Clumping and echo typing still use the full convectivity.
 
     Returns
     -------
     Result3D
     """
-    dbz = _as_float_array(dbz)
-    if dbz.ndim != 3:
-        raise ValueError(
-            f"eccopy3d expects a 3-D (Z, Y, X) dbz array; got shape {dbz.shape}"
-        )
-    nz, ny, nx = dbz.shape
+    src = None
+    if tile is not None:
+        # Tiled: read the source a tile at a time, never all of it.
+        src = dbz
+        shape = tuple(getattr(src, "shape", ()))
+        if len(shape) != 3:
+            raise ValueError(
+                f"eccopy3d expects a 3-D (Z, Y, X) dbz array; got shape {shape}")
+        dbz = None
+    else:
+        dbz = _as_float_array(dbz)
+        if dbz.ndim != 3:
+            raise ValueError(
+                f"eccopy3d expects a 3-D (Z, Y, X) dbz array; got shape {dbz.shape}"
+            )
+        shape = dbz.shape
+    nz, ny, nx = shape
     out_dtype = _resolve_dtype(dtype)
 
     tp = texture_params or TextureParams()
@@ -250,8 +272,8 @@ def run(dbz: Union[np.ndarray, list],
     height_arr = None
     if height is not None:
         height_arr = np.asarray(height, dtype=float)
-        if height_arr.ndim == 1 and height_arr.shape[0] == nz and dbz.ndim == 3:
-            height_arr = np.broadcast_to(height_arr[:, np.newaxis, np.newaxis], dbz.shape)
+        if height_arr.ndim == 1 and height_arr.shape[0] == nz:
+            height_arr = np.broadcast_to(height_arr[:, np.newaxis, np.newaxis], shape)
 
     # Resolve texture radius in km
     if isinstance(window, (int, float)):
@@ -270,95 +292,108 @@ def run(dbz: Union[np.ndarray, list],
     else:
         radius_km = float(window)
 
-    # 0. Restrict the analysis to the valid height band, matching
-    # ConvStratFinder's min/max valid height. Applied BEFORE texture so
-    # excluded levels cannot contribute to any downstream statistic. Uses
-    # the `height` field when one is supplied, otherwise the vertical
-    # coordinate. The defaults (0 to 25 km) span any realistic radar or
-    # model grid, so this is inert unless deliberately narrowed.
-    if vp.min_valid_height > -np.inf or vp.max_valid_height < np.inf:
-        if height_arr is not None:
-            height_for_band = np.broadcast_to(height_arr, dbz.shape)
-        else:
-            height_for_band = np.broadcast_to(
-                coords_z_arr.reshape(-1, 1, 1) if coords_z_arr.ndim == 1
-                else np.asarray(coords_z_arr, dtype=float), dbz.shape)
-        outside = ((height_for_band < vp.min_valid_height)
-                   | (height_for_band > vp.max_valid_height))
-        if outside.any():
-            dbz = np.where(outside, np.nan, dbz)
-
-    # Echo top: highest level at which reflectivity reaches
-    # dbz_for_echo_tops, matching the topKm loop in
-    # ConvStratFinder::_computeDbzColMax(). Needs a height field.
-    echo_top_km = None
-    if height_arr is not None:
-        height_3d = np.broadcast_to(height_arr, dbz.shape)
-        # One level at a time (a running maximum, which is exact), with
-        # the threshold compared in float64 whatever dbz's dtype. -inf
-        # rather than NaN as the fill, so columns with no qualifying echo
-        # do not trigger numpy's all-NaN-slice warning.
-        thr = np.float64(tp.dbz_for_echo_tops)
-        top = np.full((ny, nx), -np.inf)
-        any_reach = np.zeros((ny, nx), dtype=bool)
-        for iz in range(nz):
-            lvl = dbz[iz]
-            reaches = np.isfinite(lvl) & (lvl >= thr)
-            np.maximum(top, np.where(reaches, height_3d[iz], -np.inf), out=top)
-            any_reach |= reaches
-        echo_top_km = np.where(any_reach, top, np.nan)
-
-    # 1. 2D radial texture per level
-    if tp.use_dbz_col_max:
-        # Compute texture once from the column-maximum reflectivity and copy
-        # it to every level that has echo - ConvStratFinder's _useDbzColMax
-        # branch. Cheaper than a per-level texture, and appropriate when the
-        # classification is meant to be columnar.
-        col_max = np.where(np.isfinite(dbz).any(axis=0),
-                           np.nanmax(dbz, axis=0), np.nan)
-        texture_2d, fraction_active = refl_texture_2d(
-            col_max[np.newaxis, :, :],
-            texture_radius=radius_km,
-            dy=sp_y_2d,
-            dx=sp_x_2d,
-            base_dbz=tp.dbz_base,
-            min_valid_dbz=tp.resolve_min_valid_dbz(0.0),
-            min_frac_texture=tp.min_frac_texture,
-            min_frac_fit=tp.min_frac_fit,
-            n_threads=n_threads,
-            kernel_mode=kernel_mode,
-            dtype=out_dtype,
+    if src is not None:
+        band_height = None
+        if vp.min_valid_height > -np.inf or vp.max_valid_height < np.inf:
+            band_height = (np.broadcast_to(height_arr, shape) if height_arr is not None
+                           else np.broadcast_to(coords_z_arr.reshape(-1, 1, 1), shape))
+        texture, conv, fraction_active, echo_top_km = tiled_texture(
+            src, tile, radius_km, sp_y_2d, sp_x_2d, kernel_mode, tp,
+            band=(band_height, vp.min_valid_height, vp.max_valid_height),
+            echo_top_height=(np.broadcast_to(height_arr, shape)
+                             if height_arr is not None else None),
+            out_dtype=out_dtype, return_texture=return_texture, n_threads=n_threads,
         )
-        texture = np.where(np.isfinite(dbz), texture_2d[0][np.newaxis, :, :],
-                           np.nan).astype(out_dtype, copy=False)
     else:
-        texture, fraction_active = refl_texture_2d(
-            dbz,
-            texture_radius=radius_km,
-            dy=sp_y_2d,
-            dx=sp_x_2d,
-            base_dbz=tp.dbz_base,
-            min_valid_dbz=tp.resolve_min_valid_dbz(0.0),
-            min_frac_texture=tp.min_frac_texture,
-            min_frac_fit=tp.min_frac_fit,
-            n_threads=n_threads,
-            kernel_mode=kernel_mode,
-            dtype=out_dtype,
-        )
+        # 0. Restrict the analysis to the valid height band, matching
+        # ConvStratFinder's min/max valid height. Applied BEFORE texture so
+        # excluded levels cannot contribute to any downstream statistic. Uses
+        # the `height` field when one is supplied, otherwise the vertical
+        # coordinate. The defaults (0 to 25 km) span any realistic radar or
+        # model grid, so this is inert unless deliberately narrowed.
+        if vp.min_valid_height > -np.inf or vp.max_valid_height < np.inf:
+            if height_arr is not None:
+                height_for_band = np.broadcast_to(height_arr, dbz.shape)
+            else:
+                height_for_band = np.broadcast_to(
+                    coords_z_arr.reshape(-1, 1, 1) if coords_z_arr.ndim == 1
+                    else np.asarray(coords_z_arr, dtype=float), dbz.shape)
+            outside = ((height_for_band < vp.min_valid_height)
+                       | (height_for_band > vp.max_valid_height))
+            if outside.any():
+                dbz = np.where(outside, np.nan, dbz)
 
-    # 2. Convectivity (in texture's own array when texture isn't returned)
-    conv = texture_to_convectivity_linear(
-        texture,
-        upper_lim=tp.texture_limit_high,
-        lower_lim=tp.texture_limit_low,
-        out=None if return_texture else texture,
-    )
-    if not return_texture:
-        texture = None
+        # Echo top: highest level at which reflectivity reaches
+        # dbz_for_echo_tops, matching the topKm loop in
+        # ConvStratFinder::_computeDbzColMax(). Needs a height field.
+        echo_top_km = None
+        if height_arr is not None:
+            height_3d = np.broadcast_to(height_arr, dbz.shape)
+            # One level at a time (a running maximum, which is exact), with
+            # the threshold compared in float64 whatever dbz's dtype. -inf
+            # rather than NaN as the fill, so columns with no qualifying echo
+            # do not trigger numpy's all-NaN-slice warning.
+            thr = np.float64(tp.dbz_for_echo_tops)
+            top = np.full((ny, nx), -np.inf)
+            any_reach = np.zeros((ny, nx), dtype=bool)
+            for iz in range(nz):
+                lvl = dbz[iz]
+                reaches = np.isfinite(lvl) & (lvl >= thr)
+                np.maximum(top, np.where(reaches, height_3d[iz], -np.inf), out=top)
+                any_reach |= reaches
+            echo_top_km = np.where(any_reach, top, np.nan)
+
+        # 1. 2D radial texture per level
+        if tp.use_dbz_col_max:
+            # Compute texture once from the column-maximum reflectivity and copy
+            # it to every level that has echo - ConvStratFinder's _useDbzColMax
+            # branch. Cheaper than a per-level texture, and appropriate when the
+            # classification is meant to be columnar.
+            col_max = np.where(np.isfinite(dbz).any(axis=0),
+                               np.nanmax(dbz, axis=0), np.nan)
+            texture_2d, fraction_active = refl_texture_2d(
+                col_max[np.newaxis, :, :],
+                texture_radius=radius_km,
+                dy=sp_y_2d,
+                dx=sp_x_2d,
+                base_dbz=tp.dbz_base,
+                min_valid_dbz=tp.resolve_min_valid_dbz(0.0),
+                min_frac_texture=tp.min_frac_texture,
+                min_frac_fit=tp.min_frac_fit,
+                n_threads=n_threads,
+                kernel_mode=kernel_mode,
+                dtype=out_dtype,
+            )
+            texture = np.where(np.isfinite(dbz), texture_2d[0][np.newaxis, :, :],
+                               np.nan).astype(out_dtype, copy=False)
+        else:
+            texture, fraction_active = refl_texture_2d(
+                dbz,
+                texture_radius=radius_km,
+                dy=sp_y_2d,
+                dx=sp_x_2d,
+                base_dbz=tp.dbz_base,
+                min_valid_dbz=tp.resolve_min_valid_dbz(0.0),
+                min_frac_texture=tp.min_frac_texture,
+                min_frac_fit=tp.min_frac_fit,
+                n_threads=n_threads,
+                kernel_mode=kernel_mode,
+                dtype=out_dtype,
+            )
+
+        # 2. Convectivity (in texture's own array when texture isn't returned)
+        conv = texture_to_convectivity_linear(
+            texture,
+            upper_lim=tp.texture_limit_high,
+            lower_lim=tp.texture_limit_low,
+            out=None if return_texture else texture,
+        )
+        if not return_texture:
+            texture = None
 
     # 3. 3D clumping. A (Z,) temperature profile stays a broadcast view:
     # nothing below modifies it.
-    temp_arr = broadcast_temp_field(temp, dbz.shape, copy=False) if temp is not None else None
+    temp_arr = broadcast_temp_field(temp, shape, copy=False) if temp is not None else None
     terrain_ht_arr = np.asarray(terrain_ht, dtype=float) if terrain_ht is not None else None
 
     # Resolve which field assigns vertical levels. find_clumps_3d() and
@@ -439,8 +474,12 @@ def run(dbz: Union[np.ndarray, list],
         intermediate_levels = np.asarray(levels, dtype=int)
         fitted_list, detrended_list = [], []
         for iz in intermediate_levels:
+            level = dbz[iz] if src is None else _as_float_array(np.asarray(src[iz]))
+            if src is not None and band_height is not None:
+                level = np.where((band_height[iz] < vp.min_valid_height)
+                                 | (band_height[iz] > vp.max_valid_height), np.nan, level)
             f, d, _ = refl_texture_2d_field_debug(
-                dbz[iz], radius_km, dy=sp_y_2d, dx=sp_x_2d,
+                level, radius_km, dy=sp_y_2d, dx=sp_x_2d,
                 base_dbz=tp.dbz_base, min_valid_dbz=tp.resolve_min_valid_dbz(0.0),
                 min_frac_texture=tp.min_frac_texture, min_frac_fit=tp.min_frac_fit,
                 kernel_mode=kernel_mode,
