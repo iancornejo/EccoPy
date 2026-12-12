@@ -34,6 +34,9 @@ copyright: EccoPy by Ian C. Cornejo
 
 nav:
   - Home: index.md
+  - Guides:
+      - Settings for a new radar: settings.md
+      - Differences from MATLAB and C++: fidelity.md
   - API reference:
       - eccopy1d: api/eccopy1d.md
       - eccopy2d_v: api/eccopy2d_v.md
