@@ -1,5 +1,5 @@
 {% set name = "eccopy" %}
-{% set version = "1.1.0" %}
+{% set version = "1.2.0" %}
 
 package:
   name: {{ name|lower }}
@@ -21,6 +21,8 @@ build:
   number: 0
   noarch: python
   script: "{{ PYTHON }} -m pip install . -vv --no-deps --no-build-isolation"
+  entry_points:
+    - eccopy = eccopy.cli:main
 
 requirements:
   host:
@@ -55,6 +57,8 @@ test:
     # Confirm the .mat reference data files installed correctly.
     - python -c "from eccopy.core.classification import _DISK_STREL_DIR, _DISK_DECOMP_DIR; import os; assert os.listdir(_DISK_STREL_DIR); assert os.listdir(_DISK_DECOMP_DIR); print('data files OK')"
     - pytest eccopy/tests -q
+    - eccopy --help
+    - eccopy presets
 
 about:
   home: https://github.com/iancornejo/EccoPy
