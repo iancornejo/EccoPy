@@ -190,6 +190,50 @@ def _line_h(length: int) -> np.ndarray:
     return np.ones((1, int(length)), dtype=bool)
 
 
+def _bwareaopen(mask: np.ndarray, min_area: int) -> np.ndarray:
+    """MATLAB's bwareaopen(mask, min_area) with its default 2-D
+    connectivity (8): every 8-connected area of fewer than `min_area`
+    pixels removed. `min_area` <= 1 removes nothing (f_classBasic.m's
+    value, 1), and returns a copy, as the code before this option did."""
+    if min_area <= 1 or not mask.any():
+        return mask.copy()
+    labeled, n = label(mask, structure=_CONN8)
+    sizes = np.bincount(labeled.ravel(), minlength=n + 1)
+    keep = sizes >= min_area
+    keep[0] = False
+    return keep[labeled]
+
+
+def class_basic_options(cp) -> dict:
+    """class_basic()'s keyword arguments from a ClassificationParams:
+    f_classBasic.m's sizes and thresholds, which default to its values."""
+    return dict(
+        enlarge_mixed=cp.enlarge_mixed, enlarge_conv=cp.enlarge_conv,
+        min_feature_area=cp.min_feature_area, connect_line_px=cp.connect_line_px,
+        close_mixed=cp.close_mixed, close_conv=cp.close_conv,
+        erode_radius=cp.erode_radius,
+        rain_check_below_frac=cp.rain_check_below_frac,
+        rain_check_strat_frac=cp.rain_check_strat_frac,
+        rain_check_min_thickness=cp.rain_check_min_thickness,
+    )
+
+
+def class_sub_options(cp) -> dict:
+    """class_sub_2d()'s keyword arguments from a ClassificationParams:
+    f_classSub.m's heights and thresholds, which default to its values.
+    The 2- and 4-km heights are the min_ht_km_agl_for_mid/_deep that
+    eccopy3d also reads, converted to metres."""
+    return dict(
+        surf_alt_lim=cp.surf_alt_lim,
+        min_ht_mid_m=cp.min_ht_km_agl_for_mid * 1000.0,
+        min_ht_deep_m=cp.min_ht_km_agl_for_deep * 1000.0,
+        near_surface_m=cp.near_surface_m,
+        divergence_temp_c=cp.divergence_temp_c,
+        near_radar_pixels=cp.near_radar_pixels,
+        near_radar_ground_m=cp.near_radar_ground_m,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Physical-radius -> pixel-radius convenience for enlarge_mixed/enlarge_conv
 # (see module docstring "PIXEL COUNTS, NOT PHYSICAL UNITS" section).
@@ -382,11 +426,25 @@ def class_basic(conv: np.ndarray,
                 melt: Optional[np.ndarray] = None,
                 enlarge_mixed: int = 0,
                 enlarge_conv: int = 0,
-                dtype=np.float64) -> np.ndarray:
+                dtype=np.float64,
+                *,
+                min_feature_area: int = 1,
+                connect_line_px: int = 100,
+                close_mixed: Optional[int] = None,
+                close_conv: Optional[int] = None,
+                erode_radius: int = 3,
+                rain_check_below_frac: float = 0.8,
+                rain_check_strat_frac: float = 0.8,
+                rain_check_min_thickness: int = 5) -> np.ndarray:
     """
     Basic convective / mixed / stratiform classification.
     Port of MATLAB f_classBasic.m -- see module docstring for the
     validation history of this specific function's morphological steps.
+
+    The keyword-only arguments are the sizes and thresholds f_classBasic.m
+    fixes in its code; each defaults to f_classBasic.m's value, so leaving
+    them alone reproduces it. ClassificationParams carries them for run()
+    (see `class_basic_options()`). Sizes are pixels, like `enlarge_*`.
 
     Parameters
     ----------
@@ -399,10 +457,37 @@ def class_basic(conv: np.ndarray,
         enables the "rain below melting layer" override check.
         Thresholded at `meltArea < 20` with a sentinel of 10,
         matching f_classBasic.m.
+    enlarge_mixed, enlarge_conv : int
+        Radii of the disks the mixed and convective masks are dilated with.
     dtype : {np.float64, np.float32}
         Floating type of the returned codes (exact in either). float32
         `conv` is kept as float32 rather than copied to float64, and both
         thresholds are compared in float64 either way.
+    min_feature_area : int
+        Mixed-or-convective areas (8-connected) with fewer pixels than this
+        are dropped before anything else, as `bwareaopen(maskMixedOrig,
+        1)` in f_classBasic.m with 1 replaced. 1 removes nothing. The
+        ECCO-V paper (Sec. 3b) removes features under 500 points for HCR.
+    connect_line_px : int
+        Length of the horizontal line (`strel('line', 100, 0)`) the mixed
+        and convective masks are dilated with to decide which vertical
+        pieces of an enlarged area stay. MATLAB's 100-pixel line is
+        probably 101 pixels long; 100 is kept as the default because
+        EccoPy was validated with it.
+    close_mixed, close_conv : int or None
+        Radii of the disks that close the enlarged mixed and convective
+        areas. None means f_classBasic.m's 3 x enlarge_mixed and
+        5 x enlarge_conv.
+    erode_radius : int
+        Radius of the disk the filled areas are eroded with, and dilated
+        with again after the connection check (3 in f_classBasic.m).
+    rain_check_below_frac, rain_check_strat_frac, rain_check_min_thickness
+        The rain-below-melting-layer check (with `melt` only): a mixed
+        area more than `rain_check_below_frac` of whose pixels lie below
+        the melting layer is dropped when more than
+        `rain_check_strat_frac` of the column above it is stratiform and
+        that column is more than `rain_check_min_thickness` pixels thick
+        (median). f_classBasic.m uses 0.8, 0.8 and 5.
 
     Returns
     -------
@@ -421,7 +506,10 @@ def class_basic(conv: np.ndarray,
         result[~np.isnan(conv)] = 1
         return result
 
-    mask_mixed = mask_mixed_orig.copy()
+    # f_classBasic.m's bwareaopen(maskMixedOrig, 1), with the 1 a parameter.
+    # Convectivity in dropped areas is zeroed so the convective mask below
+    # can't pick them up either.
+    mask_mixed = _bwareaopen(mask_mixed_orig, int(min_feature_area))
     conv[(mask_mixed == 0) & mask_mixed_orig] = 0
 
     # Rain-below-melt check.
@@ -437,7 +525,7 @@ def class_basic(conv: np.ndarray,
             pix_flat = np.where((labeled_mixed == ii).ravel())[0]
             melt_area = melt.ravel()[pix_flat]
             below_frac = np.sum(melt_area < 20) / max(len(pix_flat), 1)
-            if below_frac <= 0.8:
+            if below_frac <= rain_check_below_frac:
                 continue
 
             rows, cols = np.unravel_index(pix_flat, conv.shape)
@@ -485,15 +573,20 @@ def class_basic(conv: np.ndarray,
             n_valid_check = np.sum(~np.isnan(check_cols))
             strat_perc = np.sum(check_cols < strat_mixed) / max(n_valid_check, 1)
             med_thick = np.median(np.sum(~np.isnan(check_cols), axis=0))
-            if strat_perc > 0.8 and med_thick > 5:
+            if strat_perc > rain_check_strat_frac and med_thick > rain_check_min_thickness:
                 mask_mixed.ravel()[pix_flat] = 0
                 conv.ravel()[pix_flat] = 0
 
-    hor_large = binary_dilation(mask_mixed, structure=_line_h(100))
+    line = _line_h(connect_line_px)
+    trim = _disk(erode_radius)
+    close_m = enlarge_mixed * 3 if close_mixed is None else int(close_mixed)
+    close_c = enlarge_conv * 5 if close_conv is None else int(close_conv)
+
+    hor_large = binary_dilation(mask_mixed, structure=line)
 
     # --- Mixed region: enlarge, close, fill, erode ---
     mixed_large1 = binary_dilation(mask_mixed, structure=_disk(enlarge_mixed))
-    mixed_large = _sequential_close(mixed_large1, enlarge_mixed * 3)
+    mixed_large = _sequential_close(mixed_large1, close_m)
     if not mixed_large.any() and mixed_large1.any():
         mixed_large = mixed_large1
     mixed_large[np.isnan(conv)] = 0
@@ -501,7 +594,7 @@ def class_basic(conv: np.ndarray,
     # border_value=1 here (not scipy's default 0) is required for this
     # erosion to be mathematically extensive relative to its input --
     # see module docstring / border_value fix history.
-    mixed_large_e = binary_erosion(mixed_large, structure=_disk(3), border_value=1)
+    mixed_large_e = binary_erosion(mixed_large, structure=trim, border_value=1)
     if not mixed_large_e.any() and mixed_large.any():
         mixed_large_e = mixed_large
     mixed_large = mixed_large_e
@@ -517,19 +610,19 @@ def class_basic(conv: np.ndarray,
                     col[piece] = 0
             mixed_large[:, col_idx] = col
 
-    mixed_large = binary_dilation(mixed_large, structure=_disk(3))
+    mixed_large = binary_dilation(mixed_large, structure=trim)
 
     # --- Convective region: enlarge, close, fill, erode ---
     mask_conv = conv >= mixed_conv
-    hor_large2 = binary_dilation(mask_conv, structure=_line_h(100))
+    hor_large2 = binary_dilation(mask_conv, structure=line)
 
     conv_large1 = binary_dilation(mask_conv, structure=_disk(enlarge_conv))
-    conv_large = _sequential_close(conv_large1, enlarge_conv * 5)
+    conv_large = _sequential_close(conv_large1, close_c)
     if not conv_large.any() and conv_large1.any():
         conv_large = conv_large1
     conv_large[np.isnan(conv)] = 0
     conv_large = binary_fill_holes(conv_large)
-    conv_large_e = binary_erosion(conv_large, structure=_disk(3), border_value=1)
+    conv_large_e = binary_erosion(conv_large, structure=trim, border_value=1)
     if not conv_large_e.any() and conv_large.any():
         conv_large_e = conv_large
     conv_large = conv_large_e
@@ -545,7 +638,7 @@ def class_basic(conv: np.ndarray,
                     col[piece] = 0
             conv_large[:, col_idx] = col
 
-    conv_large = binary_dilation(conv_large, structure=_disk(3))
+    conv_large = binary_dilation(conv_large, structure=trim)
 
     result[conv_large] = 3
     result[np.isnan(result) & mixed_large] = 2
@@ -667,9 +760,22 @@ def class_sub_2d(class_in: np.ndarray,
                   elev: Optional[np.ndarray] = None,
                   first_row: Optional[int] = None,
                   surf_alt_lim: float = 0.0,
-                  dtype=np.float64) -> np.ndarray:
+                  dtype=np.float64,
+                  *,
+                  min_ht_mid_m: float = 2000.0,
+                  min_ht_deep_m: float = 4000.0,
+                  near_surface_m: float = 500.0,
+                  divergence_temp_c: float = -25.0,
+                  near_radar_pixels: int = 10,
+                  near_radar_ground_m: float = 500.0) -> np.ndarray:
     """
     Sub-classification into echo type codes. Port of f_classSub.m.
+
+    The keyword-only arguments are the heights and thresholds f_classSub.m
+    fixes in its code, each defaulting to its value (ClassificationParams
+    carries them for run(); see `class_sub_options()`). The melt threshold
+    of 15 stays fixed: it belongs to the melting-layer field's coding
+    (10 below, 20 above), not to the atmosphere.
 
     Non-uniform grids: unlike class_basic()
     /class_basic_isotropic(), this function has NO pixel-radius structuring
@@ -712,6 +818,23 @@ def class_sub_2d(class_in: np.ndarray,
     surf_alt_lim : float, metres
     dtype : {np.float64, np.float32}
         Floating type of the returned codes (exact in either).
+    min_ht_mid_m, min_ht_deep_m : float, metres AGL
+        Below `min_ht_mid_m` every point counts as below the melting layer,
+        and below `min_ht_deep_m` none counts as colder than the divergence
+        level (f_classSub.m: 2000 and 4000).
+    near_surface_m : float, metres AGL
+        A convective area with a pixel lower than `near_surface_m +
+        surf_alt_lim` reaches the surface; one without is elevated (500).
+    divergence_temp_c : float, deg C
+        Temperature of the divergence level, separating mid from deep
+        convection and mid from high stratiform (-25; ECCO-V paper Sec.
+        3b). For a level set by height instead (the paper's CloudSat case,
+        Sec. 4b), build `temp` with core.temperature.levels_from_heights().
+    near_radar_pixels, near_radar_ground_m
+        The near-radar check (with `elev` and `first_row`): an area with
+        more than `near_radar_pixels` pixels in the first row, not counting
+        those within `near_radar_ground_m` of the ground on upward rays,
+        gets code 30 (10 and 500).
 
     Returns
     -------
@@ -737,10 +860,12 @@ def class_sub_2d(class_in: np.ndarray,
 
     dist_asl_topo = height - topo_arr
 
+    div_c = float(divergence_temp_c)
+    n_near = int(near_radar_pixels)
     melt = melt_orig.copy()
-    melt[dist_asl_topo < 2000] = 9
+    melt[dist_asl_topo < min_ht_mid_m] = 9
     melt[np.isnan(melt_orig)] = np.nan
-    temp[(dist_asl_topo < 4000) & (temp < -25)] = -25
+    temp[(dist_asl_topo < min_ht_deep_m) & (temp < div_c)] = div_c
 
     for ii in range(1, n_conv + 1):
         pix_flat = np.where((labeled_conv == ii).ravel())[0]
@@ -753,37 +878,37 @@ def class_sub_2d(class_in: np.ndarray,
             alt_plane_pix = alt_diff[plane_mask]
             cols_first = cols[plane_mask]
             elev_plane_pix = elev[cols_first]
-            alt_low = int(np.sum((alt_plane_pix < 500) & (elev_plane_pix > 0)))
+            alt_low = int(np.sum((alt_plane_pix < near_radar_ground_m) & (elev_plane_pix > 0)))
             plane_pix = plane_pix - alt_low
         else:
             plane_pix = 0
 
         asl_area = dist_asl_topo.ravel()[pix_flat]
-        near_surf_pix = int(np.sum(asl_area < 500 + surf_alt_lim))
+        near_surf_pix = int(np.sum(asl_area < near_surface_m + surf_alt_lim))
 
         if near_surf_pix == 0:
-            if elev is not None and plane_pix > 10 and np.nanmedian(elev[cols]) > 0:
+            if elev is not None and plane_pix > n_near and np.nanmedian(elev[cols]) > 0:
                 code = CATEGORY_CONVECTIVE
             else:
                 code = CATEGORY_CONVECTIVE_ELEVATED
         else:
             melt_max = np.nanmax(melt.ravel()[pix_flat])
             if melt_max < 15:
-                code = CATEGORY_CONVECTIVE if plane_pix > 10 else CATEGORY_CONVECTIVE_SHALLOW
+                code = CATEGORY_CONVECTIVE if plane_pix > n_near else CATEGORY_CONVECTIVE_SHALLOW
             else:
                 min_temp = np.nanmin(temp.ravel()[pix_flat])
-                if min_temp >= -25:
-                    code = CATEGORY_CONVECTIVE if plane_pix > 10 else CATEGORY_CONVECTIVE_MID
+                if min_temp >= div_c:
+                    code = CATEGORY_CONVECTIVE if plane_pix > n_near else CATEGORY_CONVECTIVE_MID
                 else:
-                    if elev is not None and plane_pix > 10 and np.nanmedian(elev[cols]) > 0:
+                    if elev is not None and plane_pix > n_near and np.nanmedian(elev[cols]) > 0:
                         code = CATEGORY_CONVECTIVE
                     else:
                         code = CATEGORY_CONVECTIVE_DEEP
         result.ravel()[pix_flat] = code
 
     result[(class_in == 1) & (melt < 15)] = CATEGORY_STRATIFORM_LOW
-    result[(class_in == 1) & (melt > 15) & (temp >= -25)] = CATEGORY_STRATIFORM_MID
-    result[(class_in == 1) & (melt > 15) & (temp < -25)] = CATEGORY_STRATIFORM_HIGH
+    result[(class_in == 1) & (melt > 15) & (temp >= div_c)] = CATEGORY_STRATIFORM_MID
+    result[(class_in == 1) & (melt > 15) & (temp < div_c)] = CATEGORY_STRATIFORM_HIGH
 
     result[class_in == 2] = CATEGORY_MIXED
 

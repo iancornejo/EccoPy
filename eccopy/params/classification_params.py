@@ -5,6 +5,9 @@ entirely (MATLAB ECCO-V's f_classBasic.m) -- confirmed against that source.
 
 from __future__ import annotations
 from dataclasses import dataclass
+from typing import Optional
+
+import numpy as np
 
 from ._serialize import _Serializable
 
@@ -50,6 +53,53 @@ class ClassificationParams(_Serializable):
                                 target a physical radius on a grid that's
                                 at least approximately uniform. ***
 
+    f_classBasic.m's fixed sizes and thresholds (EccoPy-1D / EccoPy-2D-V)
+    ---------------------------------------------------------------------
+    Each defaults to the MATLAB value, so the defaults reproduce it. Sizes
+    are pixels, like enlarge_*.
+
+    min_feature_area : int     Mixed-or-convective areas (8-connected)
+                               with fewer pixels are dropped first
+                               (bwareaopen; 1 drops nothing). The ECCO-V
+                               paper (Sec. 3b) used 500 for HCR.  Default: 1
+    connect_line_px  : int     Length of the horizontal line that decides
+                               which vertical pieces of an enlarged area
+                               stay (strel('line', 100, 0)).    Default: 100
+    close_mixed      : int|None  Closing radius for mixed; None means
+                               3 x enlarge_mixed.               Default: None
+    close_conv       : int|None  Closing radius for convective; None
+                               means 5 x enlarge_conv.          Default: None
+    erode_radius     : int     Disk the filled areas are eroded with and
+                               dilated with again.              Default: 3
+    rain_check_below_frac    : float  Rain-below-melting-layer check
+                               (with `melt`): share of a mixed area below
+                               the melting layer for the check. Default: 0.8
+    rain_check_strat_frac    : float  Share of the column above that must
+                               be stratiform to drop it.        Default: 0.8
+    rain_check_min_thickness : int    Median thickness (pixels) that
+                               column must exceed.              Default: 5
+
+    f_classSub.m's fixed heights and thresholds (EccoPy-2D-V)
+    ---------------------------------------------------------
+    Its 2- and 4-km minimum heights are min_ht_km_agl_for_mid and
+    min_ht_km_agl_for_deep below, the same quantities eccopy3d reads.
+
+    near_surface_m      : float  A convective area with a pixel lower than
+                                 this + surf_alt_lim (m AGL) reaches the
+                                 surface; else it is elevated.   Default: 500
+    divergence_temp_c   : float  The divergence level's temperature (deg C):
+                                 mid vs deep convection, mid vs high
+                                 stratiform (ECCO-V paper Sec. 3b). For a
+                                 level set by height, see
+                                 core.temperature.levels_from_heights().
+                                                                 Default: -25
+    near_radar_pixels   : int    Near-radar check (elevation/first_gate):
+                                 code 30 needs more than this many first-
+                                 gate pixels.                    Default: 10
+    near_radar_ground_m : float  First-gate pixels this close to the
+                                 ground on upward rays don't count.
+                                                                 Default: 500
+
     Shared
     ------
     surf_alt_lim : float       Near-surface altitude limit [m].         Default: 0
@@ -73,10 +123,14 @@ class ClassificationParams(_Serializable):
     min_valid_volume_for_convective : float   km³  Default: 20.0
     min_vert_extent_for_convective  : float   km   Default: 1.0
 
-    3-D terrain AGL adjustments (from ConvStratParams)
-    ---------------------------------------------------
+    Terrain AGL adjustments (from ConvStratParams; also f_classSub.m's)
+    --------------------------------------------------------------------
     min_ht_km_agl_for_mid  : float   km   Default: 2.0
     min_ht_km_agl_for_deep : float   km   Default: 4.0
+        Read by eccopy3d and, since 1.2, by EccoPy-2D-V's sub-
+        classification, where f_classSub.m fixes the same heights: below
+        the first nothing is above the melting layer, below the second
+        nothing is colder than the divergence level.
 
     3-D clumping (dual-threshold)
     -----------------------------
@@ -140,6 +194,24 @@ class ClassificationParams(_Serializable):
     max_deep_conv_fraction_for_elevated:    float = 0.25   # was 0.1  - FIXED
     min_strat_fraction_for_strat_below:     float = 0.9    # was 0.5  - FIXED
 
+    # f_classBasic.m's fixed sizes and thresholds, MATLAB's values as
+    # defaults (added at the end so positional construction keeps working).
+    min_feature_area:         int = 1
+    connect_line_px:          int = 100
+    close_mixed:              Optional[int] = None
+    close_conv:               Optional[int] = None
+    erode_radius:             int = 3
+    rain_check_below_frac:    float = 0.8
+    rain_check_strat_frac:    float = 0.8
+    rain_check_min_thickness: int = 5
+
+    # f_classSub.m's fixed heights and thresholds (its 2 and 4 km are
+    # min_ht_km_agl_for_mid/_deep above).
+    near_surface_m:      float = 500.0
+    divergence_temp_c:   float = -25.0
+    near_radar_pixels:   int = 10
+    near_radar_ground_m: float = 500.0
+
     def __post_init__(self):
         """Reject parameter values that cannot be used."""
         mo = self.min_overlap_for_convective_clumps
@@ -147,3 +219,18 @@ class ClassificationParams(_Serializable):
             raise ValueError(
                 f"min_overlap_for_convective_clumps must be an integer; got {mo!r}")
         self.min_overlap_for_convective_clumps = int(mo)
+        for name, low in (("min_feature_area", 0), ("connect_line_px", 1),
+                          ("erode_radius", 0), ("rain_check_min_thickness", 0),
+                          ("near_radar_pixels", 0), ("close_mixed", 0), ("close_conv", 0)):
+            value = getattr(self, name)
+            if value is None and name.startswith("close_"):
+                continue
+            setattr(self, name, _whole_number(name, value, low))
+
+
+def _whole_number(name: str, value, low: int) -> int:
+    """`value` as an int, if it is a whole number of at least `low`."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)) \
+            or int(value) != value or value < low:
+        raise ValueError(f"{name} must be a whole number of at least {low}; got {value!r}")
+    return int(value)

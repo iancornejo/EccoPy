@@ -83,7 +83,8 @@ from ..core.coords import resolve_spacing
 from ..core.texture import (refl_texture_1d, refl_texture_1d_with_fit,
                             _as_float_array, _resolve_dtype)
 from ..core.convectivity import texture_to_convectivity_linear
-from ..core.classification import class_basic, filter_short_convective_runs_1d
+from ..core.classification import (class_basic, class_basic_options,
+                                   filter_short_convective_runs_1d)
 from ..params.window import WindowSpec
 from ..params.config import run_config, window_to_config
 from ..params import TextureParams, ClassificationParams
@@ -259,8 +260,7 @@ def run(dbz: Union[np.ndarray, list],
         conv[np.newaxis, :],
         strat_mixed=cp.max_convectivity_for_stratiform,
         mixed_conv=cp.min_convectivity_for_convective,
-        melt=None, enlarge_mixed=cp.enlarge_mixed, enlarge_conv=cp.enlarge_conv,
-        dtype=out_dtype,
+        melt=None, dtype=out_dtype, **class_basic_options(cp),
     )[0]
 
     # 4. Optional minimum-convective-length clump filter (1-D-specific;
