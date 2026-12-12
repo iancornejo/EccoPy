@@ -5,6 +5,21 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-11
+
+1.2.0 reads and writes NetCDF and xarray, runs from the command line,
+makes LROSE Ecco's column composites, records each run's settings in its
+result and file, and holds the ECCO-V drivers' and papers' settings as
+presets. It adds float32 and much lower memory throughout, tiled 3-D runs
+and faster texture and classification; ECCO-V's velocity texture and
+near-radar check; TITAN's interval clumping; and, from the GPM DPR work
+(S17), the MATLAB code's fixed sizes as parameters, a per-column surface
+limit, gap-filling and domain-edge options, morphology sizes in the data's
+units and warnings for narrow texture windows. Default results are
+unchanged, except with enlarge radii of 0 to 2, which now follow MATLAB.
+Tests run on GitHub Actions, and the documentation is at
+https://iancornejo.github.io/EccoPy/.
+
 ### Added
 - **Morphology sizes in the data's units**
   (`ClassificationParams.pixel_size`, `eccopy2d_v` and `eccopy1d`). The
