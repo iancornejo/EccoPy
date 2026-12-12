@@ -76,7 +76,7 @@ import numpy as np
 
 from ..core.coords import resolve_spacing
 from ..core.texture import (refl_texture_1d, refl_texture_1d_with_fit, vel_texture_1d,
-                            _as_float_array, _resolve_dtype)
+                            fill_options, _as_float_array, _resolve_dtype)
 from ..core.convectivity import combined_convectivity, texture_to_convectivity_linear
 from ..core.classification import (class_basic, class_basic_options, class_sub_2d,
                                    class_sub_options)
@@ -310,13 +310,14 @@ def run(dbz: Union[np.ndarray, list],
     if return_intermediates:
         texture, fitted_dbz, detrended_dbz = refl_texture_1d_with_fit(
             dbz, window, spacing=sp_x_for_window, dbz_base=tp.dbz_base,
-            min_valid_dbz=min_valid, kernel_mode=kernel_mode,
+            min_valid_dbz=min_valid, kernel_mode=kernel_mode, **fill_options(tp),
         )
         texture = texture.astype(out_dtype, copy=False)
     else:
         texture = refl_texture_1d(
             dbz, window, spacing=sp_x_for_window, dbz_base=tp.dbz_base,
             min_valid_dbz=min_valid, kernel_mode=kernel_mode, dtype=out_dtype,
+            **fill_options(tp),
         )
 
     # 2. Convectivity: reflectivity texture alone, or with velocity texture
@@ -327,7 +328,7 @@ def run(dbz: Union[np.ndarray, list],
         if vel.shape != dbz.shape:
             raise ValueError(f"vel shape {vel.shape} != dbz shape {dbz.shape}")
         vel_tex = vel_texture_1d(vel, window, spacing=sp_x_for_window, vel_base=tp.vel_base,
-                                 kernel_mode=kernel_mode, dtype=out_dtype)
+                                 kernel_mode=kernel_mode, dtype=out_dtype, **fill_options(tp))
         conv = combined_convectivity(texture, vel_tex, tp.texture_limit_high,
                                      tp.vel_texture_limit_high, tp.texture_limit_low)
     else:

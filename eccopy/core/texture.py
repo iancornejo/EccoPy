@@ -102,6 +102,50 @@ def _fillmissing_rows_inplace(padded: np.ndarray) -> None:
         row[:] = np.interp(x, x[good], row[good])
 
 
+def _fillnearest_rows_inplace(padded: np.ndarray) -> None:
+    """
+    Fill each row's missing values from the closest non-missing value
+    along the row, in place: the ECCO-V paper's fill ("reflectivity values
+    from their closest nonmissing neighbor in the time dimension", Sec.
+    3a). A value equally far from two neighbours takes the earlier one; the
+    padding at each end takes the end value, as the linear fill's
+    'EndValues','nearest' does. A row with nothing valid stays missing.
+    """
+    n = padded.shape[1]
+    idx = np.arange(n)
+    for i in range(padded.shape[0]):
+        row = padded[i]
+        good = ~np.isnan(row)
+        if good.all() or not good.any():
+            continue
+        prev = np.maximum.accumulate(np.where(good, idx, -1))
+        nxt = np.minimum.accumulate(np.where(good, idx, n)[::-1])[::-1]
+        d_prev = np.where(prev >= 0, idx - prev, n + 1)
+        d_next = np.where(nxt < n, nxt - idx, n + 1)
+        row[:] = row[np.where(d_prev <= d_next, prev, nxt)]
+
+
+FILL_MODES = ("linear", "nearest", "none")
+
+
+def fill_options(tp) -> dict:
+    """refl_texture_1d()'s fill arguments from a TextureParams."""
+    return dict(fill=tp.fill, min_frac_texture=tp.min_frac_texture,
+                min_frac_fit=tp.min_frac_fit)
+
+
+def _fill_rows(padded: np.ndarray, fill: str) -> None:
+    """Fill the padded rows in place before texture, by `fill`: "linear"
+    (f_reflTexture.m's fillmissing), "nearest" (the ECCO-V paper's text)
+    or "none" (left missing; the texture uses the valid points)."""
+    if fill == "linear":
+        _fillmissing_rows_inplace(padded)
+    elif fill == "nearest":
+        _fillnearest_rows_inplace(padded)
+    elif fill != "none":
+        raise ValueError(f"fill must be one of {FILL_MODES}; got {fill!r}")
+
+
 def _pad_rows_float64(flat: np.ndarray, pad: int) -> np.ndarray:
     """
     `flat` (nRows, n) padded with `pad` NaN columns on each side, always
@@ -371,6 +415,98 @@ def _sliding_texture_core_into(data_padded: np.ndarray,
             # else: leave as NaN (matches np.nanstd on an all-NaN slice)
 
 
+@njit(cache=True)
+def _sliding_texture_core_valid_into(data_padded: np.ndarray,
+                                      radius_field: np.ndarray,
+                                      pad: int,
+                                      nRows: int,
+                                      nCols: int,
+                                      min_frac_texture: float,
+                                      min_frac_fit: float,
+                                      texture: np.ndarray,
+                                      fitted: np.ndarray,
+                                      detrended: np.ndarray,
+                                      want_fit: bool) -> None:
+    """
+    The 1-D texture with nothing filled (fill="none"): each window uses
+    only its valid points, as the 3-D paper's ConvStratFinder does.
+
+    At a point with a value, of a window of W = 2r + 1 points:
+      - texture needs at least max(2, int(min_frac_texture * W + 0.5))
+        valid points, else it is missing;
+      - the line is fitted over the valid points only, when there are at
+        least max(2, int(min_frac_fit * W + 0.5)); with fewer, nothing is
+        removed (the fit is replaced by the window mean);
+      - texture = sqrt(sample std of the detrended, clipped, squared
+        values), as f_reflTexture.m, over the valid points.
+    With every point valid this is the same arithmetic, in the same order,
+    as _sliding_texture_core_into(). `fitted` and `detrended` are written
+    only when `want_fit` (return_intermediates).
+    """
+    for ii in range(nCols):
+        r = int(radius_field[ii])
+        if r < 1:
+            continue
+        lo = pad + ii - r
+        W = 2 * r + 1
+        min_pts = max(2, int(min_frac_texture * W + 0.5))
+        min_fit = max(2, int(min_frac_fit * W + 0.5))
+        for row in range(nRows):
+            if np.isnan(data_padded[row, pad + ii]):
+                continue
+            sumX = 0.0
+            sumX2 = 0.0
+            sumY = 0.0
+            sumXY = 0.0
+            n_valid = 0
+            for jj in range(W):
+                y = data_padded[row, lo + jj]
+                if not np.isnan(y):
+                    x = jj + 1.0
+                    sumX += x
+                    sumX2 += x * x
+                    sumY += y
+                    sumXY += x * y
+                    n_valid += 1
+            if n_valid < min_pts:
+                continue
+            mean_block = sumY / n_valid
+            a = mean_block
+            b = 0.0
+            if n_valid >= min_fit:
+                denom = n_valid * sumX2 - sumX * sumX
+                if denom != 0.0:
+                    a = (sumY * sumX2 - sumX * sumXY) / denom
+                    b = (n_valid * sumXY - sumX * sumY) / denom
+            if want_fit:
+                fc = a + b * (r + 1.0)
+                fitted[row, ii] = fc
+                dtr = data_padded[row, pad + ii] - fc + mean_block
+                if dtr < 1.0:
+                    dtr = 1.0
+                detrended[row, ii] = dtr
+            sum_sq = 0.0
+            sum_sq2 = 0.0
+            n_corrected = 0
+            for jj in range(W):
+                y = data_padded[row, lo + jj]
+                if np.isnan(y):
+                    continue
+                x = jj + 1.0
+                corrected = y - (a + b * x) + mean_block
+                if corrected < 1.0:
+                    corrected = 1.0
+                csq = corrected * corrected
+                sum_sq += csq
+                sum_sq2 += csq * csq
+                n_corrected += 1
+            mean_sq = sum_sq / n_corrected
+            var = (sum_sq2 - n_corrected * mean_sq * mean_sq) / (n_corrected - 1)
+            if var < 0.0:
+                var = 0.0
+            texture[row, ii] = np.sqrt(np.sqrt(var))
+
+
 # ---------------------------------------------------------------------------
 # Public 1-D sliding-window texture (used by EccoPy-1D and EccoPy-2D)
 # ---------------------------------------------------------------------------
@@ -381,7 +517,10 @@ def refl_texture_1d(dbz: np.ndarray,
                     dbz_base: float = 0.0,
                     min_valid_dbz: float = -np.inf,
                     kernel_mode: str = "uniform",
-                    dtype=np.float64) -> np.ndarray:
+                    dtype=np.float64,
+                    fill: str = "linear",
+                    min_frac_texture: float = 0.25,
+                    min_frac_fit: float = 0.67) -> np.ndarray:
     """
     Sliding 1-D reflectivity texture along the last axis.
 
@@ -437,6 +576,18 @@ def refl_texture_1d(dbz: np.ndarray,
         every sum stay float64. float32 `dbz` is promoted exactly rather
         than copied up front, so it gives the same result as passing the
         same values as float64.
+    fill : {"linear", "nearest", "none"}
+        How missing values are filled before texture. "linear" (default)
+        is f_reflTexture.m's fillmissing: straight lines across gaps, the
+        end values carried outward. "nearest" is the ECCO-V paper's text
+        (Sec. 3a): each missing value takes the closest valid one along
+        the texture axis, the earlier on a tie. "none" fills nothing:
+        each window uses its valid points only, as the 3-D paper does,
+        with `min_frac_texture` and `min_frac_fit` (see
+        _sliding_texture_core_valid_into).
+    min_frac_texture, min_frac_fit : float
+        With fill="none" only: the share of the window that must be valid
+        for texture, and for the line fit (TextureParams' 0.25 and 0.67).
 
     Returns
     -------
@@ -480,21 +631,31 @@ def refl_texture_1d(dbz: np.ndarray,
     # The fill and every sum run in float64 whatever the input dtype: the
     # padded copy is float64, filled and shifted by dbz_base in place.
     padded = _pad_rows_float64(flat, pad)
-    _fillmissing_rows_inplace(padded)
+    _fill_rows(padded, fill)
     padded -= dbz_base
 
     # _sliding_texture_core_into (the validated, Numba-JIT'd core loop)
     # takes ONE radius field shared by every row in a single call. That
     # is the common case (kernel_mode="uniform", a pixel window, or a
     # spacing shared by every row); only genuinely row-varying radii pay
-    # for a per-row Python loop.
+    # for a per-row Python loop. fill="none" has its own core, which uses
+    # the valid points only.
     texture = np.full((nRows, n), np.nan, dtype=out_dtype)
+    nofit = np.empty((0, 0))
+
+    def core(rows_padded, radius, n_rows, out):
+        if fill == "none":
+            _sliding_texture_core_valid_into(rows_padded, radius, pad, n_rows, n,
+                                             float(min_frac_texture), float(min_frac_fit),
+                                             out, nofit, nofit, False)
+        else:
+            _sliding_texture_core_into(rows_padded, radius, pad, n_rows, n, out)
+
     if radius_rows.shape[0] == 1:
-        _sliding_texture_core_into(padded, radius_rows[0], pad, nRows, n, texture)
+        core(padded, radius_rows[0], nRows, texture)
     else:
         for row in range(nRows):
-            _sliding_texture_core_into(padded[row:row + 1], radius_rows[row],
-                                       pad, 1, n, texture[row:row + 1])
+            core(padded[row:row + 1], radius_rows[row], 1, texture[row:row + 1])
 
     texture[np.isnan(flat)] = np.nan
 
@@ -507,7 +668,10 @@ def vel_texture_1d(vel: np.ndarray,
                    vel_base: float = -20.0,
                    kernel_mode: str = "uniform",
                    dtype=np.float64,
-                   erode_radius: int = 5) -> np.ndarray:
+                   erode_radius: int = 5,
+                   fill: str = "linear",
+                   min_frac_texture: float = 0.25,
+                   min_frac_fit: float = 0.67) -> np.ndarray:
     """
     Sliding radial-velocity texture along the last axis of a (Z, X) curtain.
 
@@ -525,8 +689,9 @@ def vel_texture_1d(vel: np.ndarray,
        with no texture stays missing. Equal distances go to the lowest
        column-major index, as knnsearch breaks ties.
 
-    Missing outside the echo. Parameters as refl_texture_1d; `dtype` sets
-    the returned floating type (sums stay float64).
+    Missing outside the echo. Parameters as refl_texture_1d (`fill` too:
+    f_velTexture.m fills linearly, like f_reflTexture.m); `dtype` sets the
+    returned floating type (sums stay float64).
     """
     from scipy import ndimage
 
@@ -543,7 +708,9 @@ def vel_texture_1d(vel: np.ndarray,
         small = mask
     edge = mask & ~small
     texture = refl_texture_1d(np.where(edge, np.nan, vel), window, spacing=spacing,
-                              dbz_base=vel_base, kernel_mode=kernel_mode, dtype=dtype)
+                              dbz_base=vel_base, kernel_mode=kernel_mode, dtype=dtype,
+                              fill=fill, min_frac_texture=min_frac_texture,
+                              min_frac_fit=min_frac_fit)
     if edge.any():
         _fill_eroded_nearest(texture, mask, edge)
     return texture
@@ -706,7 +873,10 @@ def refl_texture_1d_with_fit(dbz: np.ndarray,
                              spacing: Optional[np.ndarray] = None,
                              dbz_base: float = 0.0,
                              min_valid_dbz: float = -np.inf,
-                             kernel_mode: str = "uniform"):
+                             kernel_mode: str = "uniform",
+                             fill: str = "linear",
+                             min_frac_texture: float = 0.25,
+                             min_frac_fit: float = 0.67):
     """
     DEBUG-ONLY entry point: same texture calculation as refl_texture_1d,
     but also returns the per-point fitted trend value and the detrended
@@ -757,11 +927,22 @@ def refl_texture_1d_with_fit(dbz: np.ndarray,
     pad = int(radius_rows.max()) if radius_rows.size else 0
 
     padded = _pad_rows_float64(flat, pad)
-    _fillmissing_rows_inplace(padded)
+    _fill_rows(padded, fill)
     padded -= dbz_base
     radius_field_2d = radius_rows
 
-    if radius_field_2d.shape[0] == 1:
+    if fill == "none":
+        texture = np.full((nRows, n), np.nan)
+        fitted = np.full((nRows, n), np.nan)
+        detrended = np.full((nRows, n), np.nan)
+        shared = radius_field_2d.shape[0] == 1
+        blocks = [slice(None)] if shared else [slice(r, r + 1) for r in range(nRows)]
+        for k, sl in enumerate(blocks):
+            _sliding_texture_core_valid_into(
+                padded[sl], radius_field_2d[0 if shared else k], pad,
+                nRows if shared else 1, n, float(min_frac_texture), float(min_frac_fit),
+                texture[sl], fitted[sl], detrended[sl], True)
+    elif radius_field_2d.shape[0] == 1:
         texture, fitted, detrended = _sliding_texture_core_with_fit(
             padded, radius_field_2d[0], pad, nRows, n)
     else:

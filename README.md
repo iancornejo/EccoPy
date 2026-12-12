@@ -211,13 +211,14 @@ read each parameter.
 | `dbz_base` | `0.0` | X | X | X | X |
 | `texture_limit_high` | `30.0` | X | X | X | X |
 | `min_valid_dbz` | `None` | X | X | X | X |
-| `min_frac_texture` | `0.25` | | | X | X |
-| `min_frac_fit` | `0.67` | | | X | X |
+| `min_frac_texture` | `0.25` | (X) | (X) | X | X |
+| `min_frac_fit` | `0.67` | (X) | (X) | X | X |
 | `texture_limit_low` | `0.0` | X | X | X | X |
 | `use_dbz_col_max` | `False` | | | | X |
 | `dbz_for_echo_tops` | `18.0` | | | | X |
 | `vel_base` | `-20.0` | | X | | |
 | `vel_texture_limit_high` | `5.0` | | X | | |
+| `fill` | `"linear"` | X | X | | |
 
 Convectivity is scaled across `[texture_limit_low, texture_limit_high]`;
 texture below the low limit gives missing convectivity rather than zero.
@@ -229,6 +230,15 @@ for Doppler vertically pointing radars, convectivity is then
 (TDBZ / `texture_limit_high`) × (TVEL / `vel_texture_limit_high`), capped at
 1, and reflectivity-only where velocity texture is missing. The paper scales
 TDBZ by 12 dBZ when velocity is used.
+
+`fill` decides how `eccopy1d` and `eccopy2d_v` treat missing values
+before texture: `"linear"` (default) is `f_reflTexture.m`'s fill, straight
+lines across gaps with the end values carried outward; `"nearest"` is the
+ECCO-V paper's text, the closest valid value (the earlier on a tie); and
+`"none"` fills nothing, so each window uses only its valid points, with
+`min_frac_texture` and `min_frac_fit` (the (X) above) as in `eccopy2d_h`
+and `eccopy3d`. Texture away from gaps and the array's ends is identical in
+all three.
 
 `min_valid_dbz` nulls reflectivity below the threshold before texture is
 computed. `None` means "use this module's reference default": `0.0` for

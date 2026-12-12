@@ -80,7 +80,7 @@ from typing import Optional, Union, cast
 import numpy as np
 
 from ..core.coords import resolve_spacing
-from ..core.texture import (refl_texture_1d, refl_texture_1d_with_fit,
+from ..core.texture import (refl_texture_1d, refl_texture_1d_with_fit, fill_options,
                             _as_float_array, _resolve_dtype)
 from ..core.convectivity import texture_to_convectivity_linear
 from ..core.classification import (class_basic, class_basic_options,
@@ -234,13 +234,14 @@ def run(dbz: Union[np.ndarray, list],
     if return_intermediates:
         texture, fitted_dbz, detrended_dbz = refl_texture_1d_with_fit(
             dbz, window, spacing=spacing_for_window, dbz_base=tp.dbz_base,
-            min_valid_dbz=min_valid, kernel_mode=kernel_mode,
+            min_valid_dbz=min_valid, kernel_mode=kernel_mode, **fill_options(tp),
         )
         texture = texture.astype(out_dtype, copy=False)
     else:
         texture = refl_texture_1d(
             dbz, window, spacing=spacing_for_window, dbz_base=tp.dbz_base,
             min_valid_dbz=min_valid, kernel_mode=kernel_mode, dtype=out_dtype,
+            **fill_options(tp),
         )
 
     # 2. Convectivity
