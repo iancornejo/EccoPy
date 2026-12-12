@@ -6,6 +6,32 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **f_classBasic.m's and f_classSub.m's fixed sizes and thresholds as
+  parameters** (`eccopy2d_v`; the basic ones in `eccopy1d` too). New
+  `ClassificationParams` fields, each defaulting to the MATLAB literal so
+  default results are unchanged: `min_feature_area` (`bwareaopen`'s 1;
+  the ECCO-V paper, Sec. 3b, removed features under 500 points for HCR,
+  which the `hcr` preset now does), `connect_line_px` (the 100-pixel
+  line), `close_mixed` and `close_conv` (3 × and 5 × enlarge),
+  `erode_radius` (3), the rain-below-melting-layer check's
+  `rain_check_below_frac`, `rain_check_strat_frac` and
+  `rain_check_min_thickness` (0.8, 0.8, 5), `near_surface_m` (500 m),
+  `divergence_temp_c` (−25 °C, the paper's Sec. 3b) and the near-radar
+  check's `near_radar_pixels` and `near_radar_ground_m` (10, 500 m).
+  f_classSub.m's 2- and 4-km minimum heights are the existing
+  `min_ht_km_agl_for_mid` and `min_ht_km_agl_for_deep`, which eccopy3d
+  already read for the same purpose. The melt threshold of 15 stays
+  fixed: it belongs to the melt field's coding (10 below, 20 above).
+  `core.temperature.levels_from_heights()` builds the melting-layer and
+  temperature fields from fixed heights, as the CloudSat driver does, for
+  a divergence level set by height (the paper's Sec. 4b put CloudSat's 4 km
+  above the freezing level). Effect against the defaults: `min_feature_area`
+  50 or 500 changes 0.63 % of echo pixels on the S-Pol RHI, 0.01 % on a
+  Cloudnet-like day and 59 % / 73 % on the synthetic DPR curtain, where the
+  5-pixel enlarge spreads small features 24 km along track;
+  `divergence_temp_c` −20 / −30 changes 3.8 % / 82 % on the S-Pol RHI,
+  whose one convective area tops out at −29.4 °C, so −30 turns it from
+  deep to mid.
 - **The documentation site in Ian's "Art glass" design**, the one
   iancornejo.github.io and precip.science share: their design tokens
   copied verbatim into `docs/assets/stylesheets/artglass.css` (a third

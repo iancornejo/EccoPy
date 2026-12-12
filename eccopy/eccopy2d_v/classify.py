@@ -45,9 +45,14 @@ returns basic codes rather than running a reduced variant of the
 algorithm.
 
 VerticalParams does not apply here. Its thresholds are read only by the
-3-D path; f_classSub.m hardcodes its melt threshold of 15 and its
-temperature threshold of -25 degC. The one tunable it does consult,
-surf_alt_lim, lives on ClassificationParams.
+3-D path. The sizes and thresholds f_classBasic.m and f_classSub.m fix
+in their code are fields of ClassificationParams instead, each defaulting
+to the MATLAB value: min_feature_area, connect_line_px, close_mixed,
+close_conv, erode_radius and the rain_check_* values for the basic
+classification; divergence_temp_c (-25 degC), near_surface_m (500 m),
+min_ht_km_agl_for_mid/_deep (2 and 4 km) and the near_radar_* values for
+the sub-classification, with surf_alt_lim. f_classSub.m's melt threshold
+of 15 stays fixed: it belongs to the melt field's coding.
 
 Typical usage
 -------------
@@ -72,7 +77,8 @@ from ..core.coords import resolve_spacing
 from ..core.texture import (refl_texture_1d, refl_texture_1d_with_fit, vel_texture_1d,
                             _as_float_array, _resolve_dtype)
 from ..core.convectivity import combined_convectivity, texture_to_convectivity_linear
-from ..core.classification import class_basic, class_sub_2d
+from ..core.classification import (class_basic, class_basic_options, class_sub_2d,
+                                   class_sub_options)
 from ..core.temperature import broadcast_temp_field
 from ..params.window import WindowSpec
 from ..params.config import run_config, window_to_config
@@ -319,8 +325,7 @@ def run(dbz: Union[np.ndarray, list],
         conv,
         strat_mixed=cp.max_convectivity_for_stratiform,
         mixed_conv=cp.min_convectivity_for_convective,
-        melt=melt_arr, enlarge_mixed=cp.enlarge_mixed, enlarge_conv=cp.enlarge_conv,
-        dtype=out_dtype,
+        melt=melt_arr, dtype=out_dtype, **class_basic_options(cp),
     )
 
     # f_classSub.m's near-radar check (code 30) takes the ray elevation
@@ -377,8 +382,8 @@ def run(dbz: Union[np.ndarray, list],
         temp=temp_arr,
         elev=elev_arr,
         first_row=first_row,
-        surf_alt_lim=cp.surf_alt_lim,
         dtype=out_dtype,
+        **class_sub_options(cp),
     )
 
     return Result2DV(echo_type=echo_sub, convectivity=conv, texture=texture,

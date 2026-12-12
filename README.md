@@ -257,9 +257,18 @@ no equivalent. An explicit value is honoured everywhere.
 | `max_shallow_conv_fraction_for_elevated` | `0.05` | | | | X |
 | `max_deep_conv_fraction_for_elevated` | `0.25` | | | | X |
 | `min_strat_fraction_for_strat_below` | `0.9` | | | | X |
-| `min_ht_km_agl_for_mid` | `2.0` | | | | X |
-| `min_ht_km_agl_for_deep` | `4.0` | | | | X |
+| `min_ht_km_agl_for_mid` | `2.0` | | X | | X |
+| `min_ht_km_agl_for_deep` | `4.0` | | X | | X |
 | `min_overlap_for_convective_clumps` | `1` | | | X | X |
+| `min_feature_area` | `1` | X | X | | |
+| `connect_line_px` | `100` | X | X | | |
+| `close_mixed`, `close_conv` | `None` | X | X | | |
+| `erode_radius` | `3` | X | X | | |
+| `rain_check_below_frac`, `rain_check_strat_frac` | `0.8` | | X | | |
+| `rain_check_min_thickness` | `5` | | X | | |
+| `near_surface_m` | `500.0` | | X | | |
+| `divergence_temp_c` | `-25.0` | | X | | |
+| `near_radar_pixels`, `near_radar_ground_m` | `10`, `500.0` | | X | | |
 
 Convectivity below `max_convectivity_for_stratiform` is stratiform, at or
 above `min_convectivity_for_convective` is convective, and the gap between
@@ -273,9 +282,32 @@ physical distance in different places.
 pseudo-**volume** in `eccopy3d`. A single `ClassificationParams` shared
 between the two will not behave identically at the same numeric value.
 
-`min_ht_km_agl_for_mid` and `min_ht_km_agl_for_deep` apply only when
-`terrain_ht` is supplied, where they raise the boundaries to
-`max(threshold, terrain + value)`.
+`min_ht_km_agl_for_mid` and `min_ht_km_agl_for_deep` are heights above the
+ground. In `eccopy3d` they apply only when `terrain_ht` is supplied, where
+they raise the boundaries to `max(threshold, terrain + value)`; in
+`eccopy2d_v` they are `f_classSub.m`'s 2 and 4 km (below the first nothing
+is above the melting layer, below the second nothing is colder than the
+divergence level).
+
+The fields from `min_feature_area` down are the sizes and thresholds
+`f_classBasic.m` and `f_classSub.m` fix in their code, and default to the
+MATLAB values, so leaving them alone reproduces MATLAB. Sizes are pixels.
+`min_feature_area` drops mixed and convective areas smaller than that
+before anything else (the ECCO-V paper removed features under 500 points
+for HCR; the `hcr` preset does). `connect_line_px` is the horizontal line
+that decides which vertical pieces of an enlarged area stay;
+`close_mixed` and `close_conv` are the closing radii (None: 3 × and
+5 × the enlarge radius); `erode_radius` is the disk the filled areas are
+eroded and re-dilated with. The `rain_check_*` values belong to the
+rain-below-melting-layer check, which runs only with `melt`.
+`divergence_temp_c` separates mid from deep convection and mid from high
+stratiform (the paper's −25 °C isotherm); for a divergence level set by
+height, as the paper did for CloudSat, build `melt` and `temp` with
+`core.temperature.levels_from_heights()`. `near_surface_m` plus
+`surf_alt_lim` is how close to the ground a convective area must reach to
+count as reaching the surface, and `near_radar_*` belong to the near-radar
+check (`elevation`, `first_gate`). `f_classSub.m`'s melt threshold of 15
+stays fixed: it belongs to the melt field's coding (10 below, 20 above).
 
 `min_overlap_for_convective_clumps` is TITAN's interval-clumping overlap
 for the primary convective clumps: runs of convective points along x in

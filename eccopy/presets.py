@@ -119,7 +119,10 @@ _PRESETS: Dict[str, Preset] = {p.name: p for p in (
         texture=dict(dbz_base=-20.0, texture_limit_high=20.0),
         classification=_ecco_v(enlarge_mixed=5, enlarge_conv=3, surf_alt_lim=0.0),
         notes="Pixels are CloudSat's native profiles. The driver first drops reflectivity "
-              "where CPR_Cloud_mask < 30."),
+              "where CPR_Cloud_mask < 30. It has no temperature: it builds the melting layer "
+              "and temperature from fixed heights (3.5 and 6 km in its file), as "
+              "core.temperature.levels_from_heights() does; the paper (Sec. 4b) put the "
+              "divergence level 4 km above the freezing level."),
     Preset(
         name="cloudnet", module="eccopy2d_v",
         instrument="Cloudnet vertically pointing cloud radar (Ka or W band, Doppler)",
@@ -139,12 +142,12 @@ _PRESETS: Dict[str, Preset] = {p.name: p for p in (
         window=WindowSpec((5, "s")),
         texture=dict(dbz_base=-10.0, texture_limit_high=12.0, vel_base=-20.0,
                      vel_texture_limit_high=5.0),
-        classification=_ecco_v(),
+        classification=_ecco_v(min_feature_area=500),
         notes="Values from the paper's text: 10-s running windows (a 5-s half-width; give "
               "coords_x in seconds), TDBZ scaled by 12 dBZ and TVEL by 5 m/s, dbz_base -10, "
-              "vel_base -20, thresholds 0.4 and 0.5. Pass vel=. The paper also removes "
-              "features under 500 points, which EccoPy does not; it gives no morphology "
-              "sizes, so EccoPy's defaults (f_classBasic.m's) are used."),
+              "vel_base -20, thresholds 0.4 and 0.5, and mixed and convective features under "
+              "500 points removed (min_feature_area). Pass vel=. It gives no other "
+              "morphology sizes, so f_classBasic.m's are used."),
     Preset(
         name="gpm_dpr_3d", module="eccopy3d",
         instrument="GPM DPR Ku resampled to a 0.025-degree (~2.5 km) grid",

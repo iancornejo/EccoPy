@@ -197,6 +197,50 @@ def melt_layer_from_temp(temp_2d: np.ndarray) -> np.ndarray:
     return melt
 
 
+def levels_from_heights(height_km: ArrayLike, melt_km: ArrayLike, divergence_km: ArrayLike,
+                        divergence_temp_c: float = -25.0):
+    """
+    Melting-layer and temperature fields from fixed heights, for a radar
+    with no temperature profile, built as the ECCO-V CloudSat driver
+    builds them (run_ecco_v_cloudSatCPR.m: MELTING_LAYER 20 at and above
+    meltAlt and 10 below; TEMP -30 at and above divAlt and 10 below).
+
+    EccoPy-2D-V's sub-classification uses temperature only to place the
+    divergence level, so a two-valued field straddling it gives a
+    divergence level by height. The ECCO-V paper (Sec. 4b) set CloudSat's
+    divergence level 4 km above the freezing level: pass
+    divergence_km = melt_km + 4.
+
+    Parameters
+    ----------
+    height_km : array-like
+        Heights, km, in the same frame as the two levels (the driver uses
+        altitude).
+    melt_km, divergence_km : float or array-like
+        Height of the melting layer and of the divergence level, km: a
+        number, or an array broadcasting against `height_km` (shape (X,)
+        for one value per column of a (Z, X) curtain).
+    divergence_temp_c : float
+        The divergence temperature the run will use
+        (ClassificationParams.divergence_temp_c). The returned temperature
+        is 5 degC below it at and above the divergence level and 35 degC
+        above it below, the driver's -30 and 10 for the default -25.
+
+    Returns
+    -------
+    melt, temp : np.ndarray
+        Same shape as `height_km`, NaN where it is NaN.
+    """
+    h = np.asarray(height_km, dtype=float)
+    melt_h = np.broadcast_to(np.asarray(melt_km, dtype=float), h.shape)
+    div_h = np.broadcast_to(np.asarray(divergence_km, dtype=float), h.shape)
+    melt = np.where(h >= melt_h, 20.0, 10.0)
+    temp = np.where(h >= div_h, divergence_temp_c - 5.0, divergence_temp_c + 35.0)
+    melt[np.isnan(h)] = np.nan
+    temp[np.isnan(h)] = np.nan
+    return melt, temp
+
+
 def broadcast_temp_field(temp: ArrayLike, target_shape: tuple,
                          copy: bool = True) -> np.ndarray:
     """

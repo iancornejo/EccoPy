@@ -26,37 +26,42 @@ def _regions_8(mask):
     return out
 
 
-def class_sub_reference(class_in, asl, topo, melt_orig, temp, elev, first_row, surf_alt_lim):
+def class_sub_reference(class_in, asl, topo, melt_orig, temp, elev, first_row, surf_alt_lim,
+                        ht_mid=2000, ht_deep=4000, near_surf=500, div=-25,
+                        near_pix=10, near_ground=500):
+    """The keyword values are f_classSub.m's literals; the tests vary them
+    to check class_sub_2d's matching parameters."""
     class_sub = np.full(class_in.shape, np.nan)
     dist = asl - topo
     melt = melt_orig.copy()
-    melt[dist < 2000] = 9
+    melt[dist < ht_mid] = 9
     melt[np.isnan(melt_orig)] = np.nan
     temp = temp.copy()
-    temp[(dist < 4000) & (temp < -25)] = -25
+    temp[(dist < ht_deep) & (temp < div)] = div
     for pix in _regions_8(class_in == 3):
         rows, cols = pix[:, 0], pix[:, 1]
         if elev is not None:
             first = rows == first_row
             plane = int(first.sum())
-            alt_low = int(np.sum((dist[rows[first], cols[first]] < 500) & (elev[cols[first]] > 0)))
+            alt_low = int(np.sum((dist[rows[first], cols[first]] < near_ground)
+                                 & (elev[cols[first]] > 0)))
             plane -= alt_low
         else:
             plane = 0
         up = elev is not None and np.median(elev[cols]) > 0
-        if np.sum(dist[rows, cols] < 500 + surf_alt_lim) == 0:
-            code = 30 if (plane > 10 and up) else 32
+        if np.sum(dist[rows, cols] < near_surf + surf_alt_lim) == 0:
+            code = 30 if (plane > near_pix and up) else 32
         else:
             m = melt[rows, cols]
             if np.nanmax(m) < 15:
-                code = 30 if plane > 10 else 34
-            elif np.nanmin(temp[rows, cols]) >= -25:
-                code = 30 if plane > 10 else 36
+                code = 30 if plane > near_pix else 34
+            elif np.nanmin(temp[rows, cols]) >= div:
+                code = 30 if plane > near_pix else 36
             else:
-                code = 30 if (plane > 10 and up) else 38
+                code = 30 if (plane > near_pix and up) else 38
         class_sub[rows, cols] = code
     class_sub[(class_in == 1) & (melt < 15)] = 14
-    class_sub[(class_in == 1) & (melt > 15) & (temp >= -25)] = 16
-    class_sub[(class_in == 1) & (melt > 15) & (temp < -25)] = 18
+    class_sub[(class_in == 1) & (melt > 15) & (temp >= div)] = 16
+    class_sub[(class_in == 1) & (melt > 15) & (temp < div)] = 18
     class_sub[class_in == 2] = 25
     return class_sub
