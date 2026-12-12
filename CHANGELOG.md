@@ -299,6 +299,21 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `broadcast_temp_field(..., copy=False)` returns a read-only view.
 
 ### Changed
+- **Faster `eccopy2d_v` and `eccopy1d` classification on long, sparse
+  curtains, with identical results.** `class_basic()` now grows the mixed
+  and convective areas one stretch of columns at a time, where stretches
+  lie farther apart than any of its steps can reach (the enlarge and
+  closing disks, the final dilation and half the connection line;
+  `independent_stretches()`), and still decides its two whole-array
+  fallbacks over every stretch together. Each area's pixels are now found
+  once per labelling rather than with a pass over the whole array per area
+  (`class_basic`'s rain check, `class_sub_2d`). On the synthetic DPR
+  curtain `eccopy2d_v.run()` takes 0.27 s instead of 1.27 s (7,900
+  footprints) and 1.04 s instead of 8.19 s (39,500 1-km columns); the
+  S-Pol RHI and a Cloudnet-like day, with echo throughout, are unchanged.
+  `class_basic(stretches=False)` runs every step on the whole array.
+  Checked identical on the DPR curtains with five sets of sizes, the S-Pol
+  RHI, a Cloudnet-like day and 100 random sparse fields.
 - **The texture stage skips levels with no echo** (no value at or above
   `min_valid_dbz`), whose texture is missing everywhere anyway; each level
   is scanned once, stopping at its first valid value. Bit-identical; 2%
