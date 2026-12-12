@@ -31,6 +31,12 @@ EccoPy warns in each case. `presets.window_for_grid(spacing_km)` gives the
 radius the 3-D paper (Sec. 3f) used to keep the convective fraction on
 coarser grids: 7 km at 1 km, 12.5 km at 5 km, straight-line between.
 
+On a narrow domain, such as a spaceborne radar's swath, mind the edges:
+`eccopy2d_h` and `eccopy3d` leave a border half a window wide without
+texture, as ConvStratFinder does, which on a 9-km swath is everything.
+`TextureParams(edges="missing")` treats the domain's edge like any edge of
+echo, so points there get texture when enough of their window holds data.
+
 ## Texture scale: `TextureParams.texture_limit_high`
 
 Convectivity is texture divided by `texture_limit_high` (capped at 1), so

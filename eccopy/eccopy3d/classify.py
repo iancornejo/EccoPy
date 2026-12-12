@@ -41,7 +41,7 @@ import numpy as np
 
 from ..core.coords import resolve_spacing
 from ..core.texture import (_TextureKernels2D, _as_float_array, _prepare_texture_2d,
-                            _refl_texture_2d_prepared, _resolve_dtype)
+                            _refl_texture_2d_edges, _resolve_dtype)
 from .tiles import tiled_texture
 from ..core.convectivity import texture_to_convectivity_linear
 from ..core.classification import set_echo_type_3d
@@ -437,9 +437,10 @@ def run(dbz: Any,
             # classification is meant to be columnar.
             col_max = np.where(np.isfinite(dbz).any(axis=0),
                                np.nanmax(dbz, axis=0), np.nan)
-            texture_2d, fraction_active = _refl_texture_2d_prepared(
+            texture_2d, fraction_active = _refl_texture_2d_edges(
                 col_max[np.newaxis, :, :],
                 grid._kernels,
+                edges=tp.edges,
                 base_dbz=tp.dbz_base,
                 min_valid_dbz=tp.resolve_min_valid_dbz(0.0),
                 min_frac_texture=tp.min_frac_texture,
@@ -450,9 +451,10 @@ def run(dbz: Any,
             texture = np.where(np.isfinite(dbz), texture_2d[0][np.newaxis, :, :],
                                np.nan).astype(out_dtype, copy=False)
         else:
-            texture, fraction_active = _refl_texture_2d_prepared(
+            texture, fraction_active = _refl_texture_2d_edges(
                 dbz,
                 grid._kernels,
+                edges=tp.edges,
                 base_dbz=tp.dbz_base,
                 min_valid_dbz=tp.resolve_min_valid_dbz(0.0),
                 min_frac_texture=tp.min_frac_texture,

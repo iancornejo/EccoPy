@@ -6,6 +6,25 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **A choice of what happens at the domain's edges**
+  (`TextureParams.edges`, every module). `None` (default) keeps each
+  module's reference behaviour: `eccopy1d` and `eccopy2d_v` carry the end
+  values outward, as `f_reflTexture.m` does, and `eccopy2d_h` and
+  `eccopy3d` leave a border half a window wide without texture, and so
+  without a class, as ConvStratFinder does. `"missing"` treats the edge
+  like any edge of echo: a point there gets texture when enough of its
+  window holds data (`min_frac_texture`, `min_frac_fit`). In 2-D-H and
+  3-D the grid is padded with missing values as wide as the windows reach
+  (tiled runs read the padding a tile at a time, and give the same result
+  as untiled ones), and in 1-D and 2-D-V the end windows use the points
+  inside the array only. Neither paper describes edges. Points whose
+  windows lie inside the domain keep their texture bit for bit. Effect:
+  the MRMS composite gains 8,146 classified echo points at its border
+  (3.3 %) with none changed elsewhere; the WRF volume gains 13 % (its
+  domain is small), and 0.009 % change elsewhere through clumping; a
+  DPR-like swath (49 columns of 5 km, 12.5-km window) gains 12.5 %, and an
+  INCUS-like 9-km swath at 1 km goes from no echo classified to all of it.
+  In 2-D-V, 0.42 % of the S-Pol RHI's echo pixels change at its two ends.
 - **A choice of gap filling before the 1-D texture**
   (`TextureParams.fill`, for `eccopy1d` and `eccopy2d_v`, radial velocity
   included): `"linear"` (default, `f_reflTexture.m`'s `fillmissing`:

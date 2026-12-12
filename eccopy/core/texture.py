@@ -25,8 +25,8 @@ from __future__ import annotations
 
 import warnings
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
-from typing import Optional, Union, cast
+from dataclasses import dataclass, replace
+from typing import Optional, Tuple, Union, cast
 
 import numpy as np
 from numba import njit
@@ -129,9 +129,22 @@ FILL_MODES = ("linear", "nearest", "none")
 
 
 def fill_options(tp) -> dict:
-    """refl_texture_1d()'s fill arguments from a TextureParams."""
+    """refl_texture_1d()'s fill and edge arguments from a TextureParams."""
     return dict(fill=tp.fill, min_frac_texture=tp.min_frac_texture,
-                min_frac_fit=tp.min_frac_fit)
+                min_frac_fit=tp.min_frac_fit, edges=tp.edges)
+
+
+def _fill_padded(padded: np.ndarray, pad: int, fill: str, edges) -> bool:
+    """Fill `padded` (rows with `pad` columns of padding each side) in
+    place for the texture, and say whether the valid-points core must be
+    used: with fill="none", and with edges="missing", which leaves the
+    padding missing whatever the fill, so the windows at the two ends use
+    the points inside the array only."""
+    _fill_rows(padded, fill)
+    if edges == "missing" and fill != "none" and pad:
+        padded[:, :pad] = np.nan
+        padded[:, -pad:] = np.nan
+    return fill == "none" or edges == "missing"
 
 
 def _fill_rows(padded: np.ndarray, fill: str) -> None:
@@ -520,7 +533,8 @@ def refl_texture_1d(dbz: np.ndarray,
                     dtype=np.float64,
                     fill: str = "linear",
                     min_frac_texture: float = 0.25,
-                    min_frac_fit: float = 0.67) -> np.ndarray:
+                    min_frac_fit: float = 0.67,
+                    edges=None) -> np.ndarray:
     """
     Sliding 1-D reflectivity texture along the last axis.
 
@@ -586,8 +600,14 @@ def refl_texture_1d(dbz: np.ndarray,
         with `min_frac_texture` and `min_frac_fit` (see
         _sliding_texture_core_valid_into).
     min_frac_texture, min_frac_fit : float
-        With fill="none" only: the share of the window that must be valid
-        for texture, and for the line fit (TextureParams' 0.25 and 0.67).
+        With fill="none" or edges="missing" only: the share of the window
+        that must be valid for texture, and for the line fit
+        (TextureParams' 0.25 and 0.67).
+    edges : None or "missing"
+        None carries the end values outward past the array's two ends, as
+        f_reflTexture.m does. "missing" treats the ends like any edge of
+        echo: the windows there use the points inside the array only, by
+        the same rule as fill="none" (which always does this).
 
     Returns
     -------
@@ -630,8 +650,9 @@ def refl_texture_1d(dbz: np.ndarray,
 
     # The fill and every sum run in float64 whatever the input dtype: the
     # padded copy is float64, filled and shifted by dbz_base in place.
+    _check_edges(edges)
     padded = _pad_rows_float64(flat, pad)
-    _fill_rows(padded, fill)
+    valid_core = _fill_padded(padded, pad, fill, edges)
     padded -= dbz_base
 
     # _sliding_texture_core_into (the validated, Numba-JIT'd core loop)
@@ -644,7 +665,7 @@ def refl_texture_1d(dbz: np.ndarray,
     nofit = np.empty((0, 0))
 
     def core(rows_padded, radius, n_rows, out):
-        if fill == "none":
+        if valid_core:
             _sliding_texture_core_valid_into(rows_padded, radius, pad, n_rows, n,
                                              float(min_frac_texture), float(min_frac_fit),
                                              out, nofit, nofit, False)
@@ -671,7 +692,8 @@ def vel_texture_1d(vel: np.ndarray,
                    erode_radius: int = 5,
                    fill: str = "linear",
                    min_frac_texture: float = 0.25,
-                   min_frac_fit: float = 0.67) -> np.ndarray:
+                   min_frac_fit: float = 0.67,
+                   edges=None) -> np.ndarray:
     """
     Sliding radial-velocity texture along the last axis of a (Z, X) curtain.
 
@@ -710,7 +732,7 @@ def vel_texture_1d(vel: np.ndarray,
     texture = refl_texture_1d(np.where(edge, np.nan, vel), window, spacing=spacing,
                               dbz_base=vel_base, kernel_mode=kernel_mode, dtype=dtype,
                               fill=fill, min_frac_texture=min_frac_texture,
-                              min_frac_fit=min_frac_fit)
+                              min_frac_fit=min_frac_fit, edges=edges)
     if edge.any():
         _fill_eroded_nearest(texture, mask, edge)
     return texture
@@ -876,7 +898,8 @@ def refl_texture_1d_with_fit(dbz: np.ndarray,
                              kernel_mode: str = "uniform",
                              fill: str = "linear",
                              min_frac_texture: float = 0.25,
-                             min_frac_fit: float = 0.67):
+                             min_frac_fit: float = 0.67,
+                             edges=None):
     """
     DEBUG-ONLY entry point: same texture calculation as refl_texture_1d,
     but also returns the per-point fitted trend value and the detrended
@@ -926,12 +949,13 @@ def refl_texture_1d_with_fit(dbz: np.ndarray,
     radius_rows = _resolve_radius_rows_1d(window, spacing, nRows, n, kernel_mode)
     pad = int(radius_rows.max()) if radius_rows.size else 0
 
+    _check_edges(edges)
     padded = _pad_rows_float64(flat, pad)
-    _fill_rows(padded, fill)
+    valid_core = _fill_padded(padded, pad, fill, edges)
     padded -= dbz_base
     radius_field_2d = radius_rows
 
-    if fill == "none":
+    if valid_core:
         texture = np.full((nRows, n), np.nan)
         fitted = np.full((nRows, n), np.nan)
         detrended = np.full((nRows, n), np.nan)
@@ -2472,6 +2496,105 @@ def _refl_texture_2d_prepared(dbz: np.ndarray,
     if out_dtype != np.float64:
         fraction_active = fraction_active.astype(out_dtype)
     return texture, fraction_active
+
+
+EDGE_MODES = (None, "missing")
+
+
+def _check_edges(edges) -> None:
+    if edges not in EDGE_MODES:
+        raise ValueError(f"edges must be None (each module's reference behaviour) or "
+                         f"'missing'; got {edges!r}")
+
+
+def _edge_widths(kernels: _TextureKernels2D) -> Tuple[int, int]:
+    """(hy, hx): how far the windows reach beyond a point - the border
+    ConvStratFinder leaves without texture."""
+    return int(kernels.halo_y), int(kernels.ix0)
+
+
+def _padded_kernels(kernels: _TextureKernels2D, hy: int, hx: int) -> _TextureKernels2D:
+    """
+    The grid's windows on the grid padded by (hy, hx) on every side,
+    computing texture at every original point - the old border included -
+    and nowhere in the padding. "uniform" keeps its one window (and so its
+    median spacing); "varying" resolves each row's windows again from the
+    spacing, carried into the padding from the edge.
+    """
+    ny, nx = kernels.shape
+    shape = (ny + 2 * hy, nx + 2 * hx)
+    if kernels.kernel_mode == "uniform":
+        rows = np.full(shape[0], ROW_SKIP, dtype=np.int64)
+        if kernels.n_kernels:
+            rows[hy:hy + ny] = 0
+        return replace(kernels, shape=shape, row_kernel=rows, ix0=hx, ix1=hx + nx,
+                       scale_y=np.broadcast_to(kernels.scale_y.flat[0], shape),
+                       scale_x=np.broadcast_to(kernels.scale_x.flat[0], shape))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        kp = _prepare_texture_2d(kernels.radius_km,
+                                 np.pad(np.asarray(kernels.scale_y), ((hy, hy), (hx, hx)), mode="edge"),
+                                 np.pad(np.asarray(kernels.scale_x), ((hy, hy), (hx, hx)), mode="edge"),
+                                 "varying")
+    rows = kp.row_kernel.copy()
+    rows[:hy] = ROW_SKIP
+    rows[hy + ny:] = ROW_SKIP
+    return replace(kp, row_kernel=rows, ix0=hx, ix1=hx + nx)
+
+
+class _PaddedSource:
+    """
+    A read-only view of a (nz, ny, nx) sliceable `src` padded by (hy, hx)
+    on each horizontal side with NaN, read a slice at a time (for tiles):
+    src[:, ya:yb, xa:xb] in padded coordinates. Only plain slices.
+    """
+
+    def __init__(self, src, hy: int, hx: int):
+        self.src, self.hy, self.hx = src, int(hy), int(hx)
+        nz, ny, nx = (int(n) for n in src.shape)
+        self.shape = (nz, ny + 2 * self.hy, nx + 2 * self.hx)
+        self._inner = (ny, nx)
+
+    def __getitem__(self, key):
+        zs, ys, xs = key
+        nz = len(range(*zs.indices(self.shape[0])))
+        y0, y1, _ = ys.indices(self.shape[1])
+        x0, x1, _ = xs.indices(self.shape[2])
+        ny, nx = self._inner
+        out = np.full((nz, y1 - y0, x1 - x0), np.nan)
+        sy0, sy1 = max(y0 - self.hy, 0), min(y1 - self.hy, ny)
+        sx0, sx1 = max(x0 - self.hx, 0), min(x1 - self.hx, nx)
+        if sy1 > sy0 and sx1 > sx0:
+            part = np.asarray(self.src[zs, sy0:sy1, sx0:sx1])
+            if part.dtype == np.float32:
+                out = out.astype(np.float32)
+            out[:, sy0 + self.hy - y0:sy1 + self.hy - y0,
+                sx0 + self.hx - x0:sx1 + self.hx - x0] = part
+        return out
+
+
+def _refl_texture_2d_edges(dbz: np.ndarray, kernels: _TextureKernels2D, edges=None,
+                           **kw) -> tuple:
+    """
+    _refl_texture_2d_prepared(), with `edges`: None leaves the half-window
+    border without texture, as ConvStratFinder does; "missing" treats the
+    domain's edge like any edge of echo - the grid is padded with missing
+    values as wide as the windows reach, so every point gets texture when
+    enough of its window holds data, by the same min_frac_texture and
+    min_frac_fit rule as anywhere. Points whose windows lie inside the
+    domain are unchanged.
+    """
+    _check_edges(edges)
+    if edges is None:
+        return _refl_texture_2d_prepared(dbz, kernels, **kw)
+    dbz = _as_float_array(dbz)
+    hy, hx = _edge_widths(kernels)
+    nz, ny, nx = dbz.shape
+    padded = np.full((nz, ny + 2 * hy, nx + 2 * hx), np.nan, dtype=dbz.dtype)
+    padded[:, hy:hy + ny, hx:hx + nx] = dbz
+    texture, fraction = _refl_texture_2d_prepared(padded, _padded_kernels(kernels, hy, hx), **kw)
+    return (np.ascontiguousarray(texture[:, hy:hy + ny, hx:hx + nx]),
+            np.ascontiguousarray(fraction[hy:hy + ny, hx:hx + nx]))
 
 
 def _row_blocks(ny: int, n_threads: int, per_thread: int = 8):

@@ -76,7 +76,7 @@ import numpy as np
 
 from ..core.coords import resolve_spacing
 from ..core.texture import (_TextureKernels2D, _as_float_array,
-                            _prepare_texture_2d, _refl_texture_2d_prepared,
+                            _prepare_texture_2d, _refl_texture_2d_edges,
                             _resolve_dtype)
 from ..core.convectivity import texture_to_convectivity_linear
 from ..core.classification import assign_echo_type_2d
@@ -399,9 +399,10 @@ def run(dbz: Union[np.ndarray, list],
     radius_km = grid.texture_radius
 
     # 1. 2D radial texture (one level; the texture stage takes (nz, ny, nx))
-    texture_3d, fraction_active = _refl_texture_2d_prepared(
+    texture_3d, fraction_active = _refl_texture_2d_edges(
         dbz[np.newaxis, :, :],
         grid._kernels,
+        edges=tp.edges,
         base_dbz=tp.dbz_base,
         min_valid_dbz=tp.resolve_min_valid_dbz(0.0),
         min_frac_texture=tp.min_frac_texture,

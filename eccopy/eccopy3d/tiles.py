@@ -18,13 +18,14 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import replace
-from typing import Optional, Tuple, Union, cast
+from typing import Any, Optional, Tuple, Union, cast
 
 import numpy as np
 
 from ..core.convectivity import texture_to_convectivity_linear
-from ..core.texture import (ROW_SKIP, _as_float_array, _max_half_width,
-                            _prepare_texture_2d, _refl_texture_2d_prepared)
+from ..core.texture import (ROW_SKIP, _PaddedSource, _as_float_array, _edge_widths,
+                            _max_half_width, _padded_kernels, _prepare_texture_2d,
+                            _refl_texture_2d_prepared)
 
 
 def _tile_size(tile: Union[int, tuple]) -> Tuple[int, int]:
@@ -47,19 +48,41 @@ def _tile_kernels(k, ya, yb, xa, xb, y0, y1, x0, x1):
 
 
 def tiled_texture(src, tile, radius_km: float, sp_y_2d: np.ndarray, sp_x_2d: np.ndarray,
-                  kernel_mode: str, tp, band, echo_top_height: Optional[np.ndarray],
+                  kernel_mode: str, tp, band, echo_top_height: Optional[Any],
                   out_dtype, return_texture: bool, n_threads: int, kernels=None):
     """
     (texture or None, convectivity, fraction_active, echo_top_km) for
     eccopy3d.run(tile=...). `band` is (height or None, low, high): points
     outside [low, high] are dropped before anything else, as in run().
     """
-    nz, ny, nx = (int(n) for n in src.shape)
     ty, tx = _tile_size(tile)
     if kernels is None:
         kernels = _prepare_texture_2d(radius_km, sp_y_2d, sp_x_2d, kernel_mode)
-    hx, hy = _max_half_width(radius_km, sp_x_2d, sp_y_2d)
     band_height, band_lo, band_hi = band
+    if tp.edges == "missing":
+        # The domain's edge treated like any edge of echo: the source (and
+        # the heights read with it) padded with missing values as wide as
+        # the windows reach, read a tile at a time like the source itself,
+        # and the results cropped back at the end.
+        ey, ex = _edge_widths(kernels)
+        kernels = _padded_kernels(kernels, ey, ex)
+        src = _PaddedSource(src, ey, ex)
+        if band_height is not None:
+            band_height = _PaddedSource(band_height, ey, ex)
+        if echo_top_height is not None:
+            echo_top_height = _PaddedSource(echo_top_height, ey, ex)
+        sp_y_2d = np.pad(np.asarray(sp_y_2d), ((ey, ey), (ex, ex)), mode="edge")
+        sp_x_2d = np.pad(np.asarray(sp_x_2d), ((ey, ey), (ex, ex)), mode="edge")
+        out = tiled_texture(src, tile, radius_km, sp_y_2d, sp_x_2d, kernel_mode,
+                            replace(tp, edges=None), (band_height, band_lo, band_hi),
+                            echo_top_height, out_dtype, return_texture, n_threads, kernels)
+        crop2 = (slice(ey, out[2].shape[0] - ey), slice(ex, out[2].shape[1] - ex))
+        crop3 = (slice(None),) + crop2
+        return (None if out[0] is None else np.ascontiguousarray(out[0][crop3]),
+                np.ascontiguousarray(out[1][crop3]), np.ascontiguousarray(out[2][crop2]),
+                None if out[3] is None else np.ascontiguousarray(out[3][crop2]))
+    nz, ny, nx = (int(n) for n in src.shape)
+    hx, hy = _max_half_width(radius_km, sp_x_2d, sp_y_2d)
     min_valid = tp.resolve_min_valid_dbz(0.0)
     thr = np.float64(tp.dbz_for_echo_tops)
 

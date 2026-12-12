@@ -57,6 +57,8 @@ differs from the reference code, or where the code differs from the papers.
   (no texture, so no class there), and EccoPy does the same in `eccopy2d_h`
   and `eccopy3d`. `f_reflTexture.m` extends the edge values outward, and
   EccoPy does the same in `eccopy1d` and `eccopy2d_v`.
+  `TextureParams(edges="missing")` treats the edge like any edge of echo
+  instead, in every module.
 - **Reflectivity floor.** ConvStratFinder drops reflectivity below 0 dBZ
   before texture; `f_reflTexture.m` keeps everything. EccoPy follows each
   (`TextureParams.min_valid_dbz`).

@@ -55,6 +55,22 @@ class TextureParams(_Serializable):
                                        and eccopy3d always use the valid
                                        points.                         Default: "linear".
 
+    Domain edges (every module)
+    ---------------------------
+    edges                : str|None    None: each module's reference
+                                       behaviour - eccopy1d and eccopy2d_v
+                                       carry the end values outward
+                                       (f_reflTexture.m), eccopy2d_h and
+                                       eccopy3d leave a border half a
+                                       window wide without texture, so
+                                       without a class (ConvStratFinder).
+                                       "missing": the domain's edge is
+                                       treated like any edge of echo, so a
+                                       point there gets texture when
+                                       enough of its window holds data
+                                       (min_frac_texture, min_frac_fit).
+                                       Neither paper describes edges.  Default: None.
+
     Velocity texture (eccopy2d_v with `vel` only; ECCO-V paper Sec. 3a,
     f_velTexture.m and run_ecco_v_cloudnet.m). Ignored without `vel`.
     -----------------------------------------------------------------
@@ -75,10 +91,13 @@ class TextureParams(_Serializable):
     vel_base:          float = -20.0
     vel_texture_limit_high: float = 5.0
     fill:              str   = "linear"
+    edges:             Optional[str] = None
 
     def __post_init__(self):
         if self.fill not in ("linear", "nearest", "none"):
             raise ValueError(f"fill must be 'linear', 'nearest' or 'none'; got {self.fill!r}")
+        if self.edges not in (None, "missing"):
+            raise ValueError(f"edges must be None or 'missing'; got {self.edges!r}")
 
     def resolve_min_valid_dbz(self, module_default: float) -> float:
         """
