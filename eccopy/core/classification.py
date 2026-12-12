@@ -432,12 +432,71 @@ def _pixels_by_label(labeled: np.ndarray, n: int) -> list:
     return [idx[bounds[i]:bounds[i + 1]] for i in range(n)]
 
 
+def _ellipse(ax: float, az: float) -> np.ndarray:
+    """
+    A Euclidean ellipse with semi-axes `ax` (columns) and `az` (rows), in
+    pixels: every pixel (i, j) with (j / ax)**2 + (i / az)**2 <= 1. A
+    semi-axis under 1 gives a line along the other axis, and both under 1
+    the single centre pixel. The shape morphology sizes take when given in
+    the data's units (ClassificationParams.pixel_size); with equal axes it
+    is eccopy.core.disk's Euclidean (n = 0) disk.
+    """
+    hx, hz = int(np.floor(max(ax, 0.0))), int(np.floor(max(az, 0.0)))
+    j = np.arange(-hx, hx + 1, dtype=float)[np.newaxis, :]
+    i = np.arange(-hz, hz + 1, dtype=float)[:, np.newaxis]
+    tx = (j / ax) ** 2 if ax > 0 else np.zeros_like(j)
+    tz = (i / az) ** 2 if az > 0 else np.zeros_like(i)
+    return (tx + tz) <= 1.0 + 1e-9
+
+
+class _Shapes:
+    """
+    class_basic()'s structuring elements: MATLAB's (the n = 4 octagon
+    disks, closings through their getsequence() decomposition, the sizes as
+    pixels) when `scale` is None, else Euclidean ellipses and single-step
+    closings, each size multiplied by `scale` = (pixels per size unit
+    across, pixels per size unit down).
+    """
+
+    def __init__(self, scale=None):
+        self.scale = None if scale is None else (float(scale[0]), float(scale[1]))
+
+    def disk(self, r: int) -> np.ndarray:
+        if self.scale is None:
+            return _disk(r)
+        return _ellipse(r * self.scale[0], r * self.scale[1])
+
+    def close(self, arr: np.ndarray, r: int) -> np.ndarray:
+        if self.scale is None:
+            return _sequential_close(arr, r)
+        return _edge_pad_close(arr, self.disk(r)) if r > 0 else arr
+
+    def close_reach(self, r: int) -> int:
+        """How far (columns) the closing can reach beyond its input."""
+        if self.scale is None:
+            return sum(_half_width(se) for se in _load_decomp(r))
+        return _half_width(self.disk(r))
+
+    def line_length(self, length_px: int) -> int:
+        if self.scale is None:
+            return int(length_px)
+        return max(1, int(round(length_px * self.scale[0])))
+
+    def area(self, area_px: int) -> int:
+        if self.scale is None:
+            return int(area_px)
+        return int(np.ceil(area_px * self.scale[0] * self.scale[1] - 1e-9))
+
+    def thickness(self, rows: float) -> float:
+        return rows if self.scale is None else rows * self.scale[1]
+
+
 def _half_width(se: np.ndarray) -> int:
     return int(se.shape[1] // 2) if se.ndim == 2 else 0
 
 
 def independent_stretches(active_cols: np.ndarray, connect_line_px: int,
-                          enlarge_close: list, erode_radius: int) -> list:
+                          enlarge_close: list, erode_radius: int, scale=None) -> list:
     """
     Column slices of a (Z, X) array that class_basic() can classify one at
     a time with the same result: the columns holding mixed or convective
@@ -448,16 +507,16 @@ def independent_stretches(active_cols: np.ndarray, connect_line_px: int,
     Minkowski sum of the closing's primitives, each holding the origin),
     then by the final dilation; the connection check looks a further half
     line along each row. `enlarge_close` lists (enlarge, closing radius)
-    for the mixed and convective masks.
+    for the mixed and convective masks; `scale` as in class_basic().
     """
     cols = np.flatnonzero(active_cols)
     n = active_cols.size
     if cols.size == 0:
         return []
-    grow = max(_half_width(_disk(e)) + sum(_half_width(se) for se in _load_decomp(c))
-               for e, c in enlarge_close)
-    pad = grow + _half_width(_disk(erode_radius)) + 2
-    gap_min = max(2 * pad, grow + int(connect_line_px) // 2 + 2)
+    sh = _Shapes(scale)
+    grow = max(_half_width(sh.disk(e)) + sh.close_reach(c) for e, c in enlarge_close)
+    pad = grow + _half_width(sh.disk(erode_radius)) + 2
+    gap_min = max(2 * pad, grow + sh.line_length(connect_line_px) // 2 + 2)
     breaks = np.flatnonzero(np.diff(cols) > gap_min)
     starts = np.r_[cols[0], cols[breaks + 1]]
     ends = np.r_[cols[breaks], cols[-1]]
@@ -465,7 +524,8 @@ def independent_stretches(active_cols: np.ndarray, connect_line_px: int,
 
 
 def _enlarge_areas(mask: np.ndarray, nan_conv: np.ndarray, enlarge: int, close_r: int,
-                   line: np.ndarray, trim: np.ndarray, segs: list) -> np.ndarray:
+                   line: np.ndarray, trim: np.ndarray, segs: list,
+                   shapes: Optional["_Shapes"] = None) -> np.ndarray:
     """
     f_classBasic.m's sequence for one mask - dilate by the enlarge disk,
     close, clear missing points, fill holes, erode, drop vertical pieces the
@@ -473,9 +533,10 @@ def _enlarge_areas(mask: np.ndarray, nan_conv: np.ndarray, enlarge: int, close_r
     `segs`. Its two fallbacks (the closing or the erosion leaving nothing)
     look at every stretch together, as they look at the whole array.
     """
+    sh = shapes or _Shapes()
     hor = [binary_dilation(mask[:, s], structure=line) for s in segs]
-    large1 = [binary_dilation(mask[:, s], structure=_disk(enlarge)) for s in segs]
-    large = [_sequential_close(a, close_r) for a in large1]
+    large1 = [binary_dilation(mask[:, s], structure=sh.disk(enlarge)) for s in segs]
+    large = [sh.close(a, close_r) for a in large1]
     if not any(a.any() for a in large) and any(a.any() for a in large1):
         large = large1
     for a, s in zip(large, segs):
@@ -521,7 +582,8 @@ def class_basic(conv: np.ndarray,
                 rain_check_below_frac: float = 0.8,
                 rain_check_strat_frac: float = 0.8,
                 rain_check_min_thickness: int = 5,
-                stretches: bool = True) -> np.ndarray:
+                stretches: bool = True,
+                scale: Optional[Tuple[float, float]] = None) -> np.ndarray:
     """
     Basic convective / mixed / stratiform classification.
     Port of MATLAB f_classBasic.m -- see module docstring for the
@@ -580,6 +642,14 @@ def class_basic(conv: np.ndarray,
         `independent_stretches()`). The result is identical; a long, mostly
         empty curtain classifies many times faster. False runs every step
         on the whole array.
+    scale : (float, float) or None
+        None (default) uses MATLAB's shapes, every size a pixel count.
+        Otherwise the pixels per size unit across and down: every disk
+        becomes the Euclidean ellipse with semi-axes size x scale, each
+        closing one step with it, the line `connect_line_px` x scale[0]
+        long, `min_feature_area` x scale[0] x scale[1] pixels and the rain
+        check's thickness x scale[1] rows. run() derives it from
+        ClassificationParams.pixel_size and the grid's spacing.
 
     Returns
     -------
@@ -601,7 +671,8 @@ def class_basic(conv: np.ndarray,
     # f_classBasic.m's bwareaopen(maskMixedOrig, 1), with the 1 a parameter.
     # Convectivity in dropped areas is zeroed so the convective mask below
     # can't pick them up either.
-    mask_mixed = _bwareaopen(mask_mixed_orig, int(min_feature_area))
+    shapes = _Shapes(scale)
+    mask_mixed = _bwareaopen(mask_mixed_orig, shapes.area(int(min_feature_area)))
     conv[(mask_mixed == 0) & mask_mixed_orig] = 0
 
     # Rain-below-melt check.
@@ -665,12 +736,13 @@ def class_basic(conv: np.ndarray,
             n_valid_check = np.sum(~np.isnan(check_cols))
             strat_perc = np.sum(check_cols < strat_mixed) / max(n_valid_check, 1)
             med_thick = np.median(np.sum(~np.isnan(check_cols), axis=0))
-            if strat_perc > rain_check_strat_frac and med_thick > rain_check_min_thickness:
+            if strat_perc > rain_check_strat_frac and \
+                    med_thick > shapes.thickness(rain_check_min_thickness):
                 mask_mixed.ravel()[pix_flat] = 0
                 conv.ravel()[pix_flat] = 0
 
-    line = _line_h(connect_line_px)
-    trim = _disk(erode_radius)
+    line = _line_h(shapes.line_length(connect_line_px))
+    trim = shapes.disk(erode_radius)
     close_m = enlarge_mixed * 3 if close_mixed is None else int(close_mixed)
     close_c = enlarge_conv * 5 if close_conv is None else int(close_conv)
     mask_conv = conv >= mixed_conv
@@ -683,14 +755,16 @@ def class_basic(conv: np.ndarray,
     if stretches and conv.ndim == 2:
         segs = independent_stretches(
             (mask_mixed | mask_conv).any(axis=0), connect_line_px,
-            [(enlarge_mixed, close_m), (enlarge_conv, close_c)], erode_radius)
+            [(enlarge_mixed, close_m), (enlarge_conv, close_c)], erode_radius, scale)
     else:
         segs = [slice(None)]
 
     # --- Mixed region: enlarge, close, fill, erode, check, dilate ---
-    mixed_large = _enlarge_areas(mask_mixed, nan_conv, enlarge_mixed, close_m, line, trim, segs)
+    mixed_large = _enlarge_areas(mask_mixed, nan_conv, enlarge_mixed, close_m, line, trim, segs,
+                                 shapes)
     # --- Convective region: the same with its own sizes ---
-    conv_large = _enlarge_areas(mask_conv, nan_conv, enlarge_conv, close_c, line, trim, segs)
+    conv_large = _enlarge_areas(mask_conv, nan_conv, enlarge_conv, close_c, line, trim, segs,
+                                shapes)
 
     result[conv_large] = 3
     result[np.isnan(result) & mixed_large] = 2

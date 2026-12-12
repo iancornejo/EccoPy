@@ -289,6 +289,7 @@ no equivalent. An explicit value is honoured everywhere.
 | `near_surface_m` | `500.0` | | X | | |
 | `divergence_temp_c` | `-25.0` | | X | | |
 | `near_radar_pixels`, `near_radar_ground_m` | `10`, `500.0` | | X | | |
+| `pixel_size` | `None` | X | X | | |
 
 Convectivity below `max_convectivity_for_stratiform` is stratiform, at or
 above `min_convectivity_for_convective` is convective, and the gap between
@@ -330,6 +331,15 @@ takes one value per column, for a radar whose lowest usable height changes
 along the curtain, as a spaceborne radar's clutter-free bottom does), and `near_radar_*` belong to the near-radar
 check (`elevation`, `first_gate`). `f_classSub.m`'s melt threshold of 15
 stays fixed: it belongs to the melt field's coding (10 below, 20 above).
+
+`pixel_size` puts the morphology sizes (`enlarge_*` and the sizes from
+`min_feature_area` on) in the data's own units instead of pixels: the
+(across, down) distance one pixel of those sizes stands for, in the units
+of `coords_x` and `coords_z` (km, or s for a time axis). Each disk then
+becomes a Euclidean ellipse scaled to the grid's spacing, and each closing
+one step with it, so the same settings mean the same distances on any
+grid: `pixel_size=(1.0, 0.25)` makes `enlarge_mixed=5` a 5 km by 1.25 km
+ellipse. `None` (default) keeps MATLAB's shapes in the data's own pixels.
 
 `min_overlap_for_convective_clumps` is TITAN's interval-clumping overlap
 for the primary convective clumps: runs of convective points along x in

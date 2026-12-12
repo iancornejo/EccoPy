@@ -257,11 +257,16 @@ def run(dbz: Union[np.ndarray, list],
     # array as a single row, run classification, and squeeze back.
     # See module docstring "Classification engine" note for why this is
     # a validated equivalence, not just a convenient reshape.
+    # Morphology sizes in the coordinates' units (only the first of
+    # pixel_size applies along a series).
+    scale = None
+    if cp.pixel_size is not None:
+        scale = (cp.pixel_size[0] / float(np.nanmedian(spacing)), 1.0)
     echo = class_basic(
         conv[np.newaxis, :],
         strat_mixed=cp.max_convectivity_for_stratiform,
         mixed_conv=cp.min_convectivity_for_convective,
-        melt=None, dtype=out_dtype, **class_basic_options(cp),
+        melt=None, dtype=out_dtype, scale=scale, **class_basic_options(cp),
     )[0]
 
     # 4. Optional minimum-convective-length clump filter (1-D-specific;

@@ -6,6 +6,22 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Morphology sizes in the data's units**
+  (`ClassificationParams.pixel_size`, `eccopy2d_v` and `eccopy1d`). The
+  basic classification's sizes (`enlarge_*` and the sizes from
+  `min_feature_area` on) are pixels, as in `f_classBasic.m`, so they span
+  different distances on different grids: on a GPM DPR curtain the default
+  enlarge reaches 24 km along track and 625 m vertically. `pixel_size`
+  gives the (across, down) distance one pixel of those sizes stands for, in
+  the units of the run's coordinates; each disk then becomes a Euclidean
+  ellipse scaled to the grid's spacing and each closing one step with it
+  (`class_basic(scale=...)`). `None` (default) keeps MATLAB's shapes. On the
+  same grid the Euclidean shapes alone change 4.5 % of echo pixels on the
+  S-Pol RHI and 6.1 % on a Cloudnet-like day. On the synthetic DPR curtain,
+  pixel sizes call 44 % of echo convective at 4.9-km columns and 24 % at
+  1-km columns (the same footprints repeated), and agree on the basic class
+  for 57 % of echo pixels; with `pixel_size=(1.0, 0.125)` the two give
+  26 % and 26 % and agree on 83 %.
 - **A choice of what happens at the domain's edges**
   (`TextureParams.edges`, every module). `None` (default) keeps each
   module's reference behaviour: `eccopy1d` and `eccopy2d_v` carry the end

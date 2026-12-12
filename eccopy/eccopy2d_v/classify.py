@@ -347,11 +347,19 @@ def run(dbz: Union[np.ndarray, list],
 
     # 3. Basic classification - f_classBasic.m. Passing melt enables its
     # rain-below-melting-layer correction.
+    # Morphology sizes in the coordinates' units: pixels per size unit,
+    # from the grid's median spacing across (X) and down (Z).
+    scale = None
+    if cp.pixel_size is not None:
+        dx_med = float(np.nanmedian(sp_x_1d if sp_x_1d is not None else sp_x))
+        dz_med = float(np.nanmedian(resolve_spacing(coords_z, axis=0, mode=coord_mode)))
+        scale = (cp.pixel_size[0] / dx_med, cp.pixel_size[1] / dz_med)
+
     echo_basic = class_basic(
         conv,
         strat_mixed=cp.max_convectivity_for_stratiform,
         mixed_conv=cp.min_convectivity_for_convective,
-        melt=melt_arr, dtype=out_dtype, **class_basic_options(cp),
+        melt=melt_arr, dtype=out_dtype, scale=scale, **class_basic_options(cp),
     )
 
     # f_classSub.m's near-radar check (code 30) takes the ray elevation
