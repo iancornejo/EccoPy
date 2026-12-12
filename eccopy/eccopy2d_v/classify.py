@@ -68,6 +68,7 @@ Typical usage
 """
 
 from __future__ import annotations
+import dataclasses
 from dataclasses import dataclass, field
 from typing import Optional, Union
 
@@ -116,7 +117,8 @@ def run(dbz: Union[np.ndarray, list],
         dtype=np.float64,
         vel: Optional[Union[np.ndarray, list]] = None,
         elevation: Optional[Union[float, np.ndarray, list]] = None,
-        first_gate: Optional[int] = None) -> Result2DV:
+        first_gate: Optional[int] = None,
+        surf_alt_lim: Optional[Union[float, np.ndarray, list]] = None) -> Result2DV:
     """
     Run EccoPy-2D-V: texture -> convectivity -> classification.
 
@@ -216,6 +218,16 @@ def run(dbz: Union[np.ndarray, list],
         counts from the end). The ECCO-V APR-3 and Cloudnet drivers use
         their first row (firstGate=1 in MATLAB, row 0 here). Give with
         `elevation`.
+    surf_alt_lim : float or array-like, shape (X,), optional
+        Near-surface limit, metres, replacing `class_params.surf_alt_lim`:
+        a number, or one value per column for a radar whose lowest usable
+        height changes along the curtain (a spaceborne radar's clutter-free
+        bottom, say). A convective area reaching below `near_surface_m`
+        plus its columns' values counts as reaching the surface, and
+        `remove_surface_echo` masks below each column's own value. NaN in
+        a column falls back to `class_params.surf_alt_lim`. A number is
+        recorded in the result's config with the other class parameters;
+        for an array the config records only that there was one.
 
     Returns
     -------
@@ -229,6 +241,19 @@ def run(dbz: Union[np.ndarray, list],
 
     tp = texture_params or TextureParams()
     cp = class_params   or ClassificationParams()
+
+    # A per-column near-surface limit (or a number replacing cp's).
+    surf_cols = None
+    if surf_alt_lim is not None:
+        surf_in = np.asarray(surf_alt_lim, dtype=float)
+        if surf_in.ndim == 0:
+            cp = dataclasses.replace(cp, surf_alt_lim=float(surf_in))
+        elif surf_in.shape != (nx,):
+            raise ValueError(f"surf_alt_lim must be a number or have shape (X,) = ({nx},); "
+                             f"got {surf_in.shape}")
+        else:
+            surf_cols = np.where(np.isnan(surf_in), cp.surf_alt_lim, surf_in)
+    surf_for_mask = cp.surf_alt_lim if surf_cols is None else surf_cols
 
     # --- resolve coords to per-point spacing (km) ---
     coords_z = np.asarray(coords_z, dtype=float)
@@ -261,7 +286,7 @@ def run(dbz: Union[np.ndarray, list],
     if remove_surface_echo:
         alt_km = coords_z if coords_z.ndim == 2 else coords_z[:, np.newaxis]
         # np.where returns a new array; the caller's dbz is not mutated.
-        dbz = np.where(alt_km < (cp.surf_alt_lim / 1000.0), np.nan, dbz)
+        dbz = np.where(alt_km < (surf_for_mask / 1000.0), np.nan, dbz)
 
     # Texture slides along X, so the window resolves against the X
     # spacing. 1-D coords_x stays 1-D (km -> m is the same per-element
@@ -357,6 +382,8 @@ def run(dbz: Union[np.ndarray, list],
         remove_surface_echo=bool(remove_surface_echo), velocity=vel is not None,
         first_gate=None if first_gate is None else int(first_gate),
     )
+    if surf_cols is not None:
+        config["surf_alt_lim_per_column"] = True
     if height is None or melt is None or temp is None:
         return Result2DV(echo_type=echo_basic, convectivity=conv, texture=texture,
                           fitted_dbz=fitted_dbz, detrended_dbz=detrended_dbz,
@@ -383,7 +410,7 @@ def run(dbz: Union[np.ndarray, list],
         elev=elev_arr,
         first_row=first_row,
         dtype=out_dtype,
-        **class_sub_options(cp),
+        **dict(class_sub_options(cp), surf_alt_lim=surf_for_mask),
     )
 
     return Result2DV(echo_type=echo_sub, convectivity=conv, texture=texture,

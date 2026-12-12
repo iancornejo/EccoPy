@@ -12,7 +12,10 @@ arguments that repeat the run:
     again = eccopy3d.run(dbz, z, y, x, **run_kwargs_from_config(r.config))
 
 Settings that don't change results (n_threads, return_intermediates,
-levels, a prepared grid object) are left out.
+levels, a prepared grid object) are left out. Inputs that are data rather
+than settings (radial velocity, a per-column surf_alt_lim) are only noted
+as used ("velocity", "surf_alt_lim_per_column"); give them again to repeat
+the run.
 """
 
 from __future__ import annotations
@@ -76,7 +79,8 @@ def run_kwargs_from_config(config: dict) -> dict:
     """
     kwargs: dict = {}
     for key, value in config.items():
-        if key in ("eccopy_version", "module", "texture_radius_km", "velocity"):
+        if key in ("eccopy_version", "module", "texture_radius_km", "velocity",
+                   "surf_alt_lim_per_column"):
             continue
         if key in _PARAM_CLASSES:
             kwargs[key] = None if value is None else _PARAM_CLASSES[key].from_dict(value)

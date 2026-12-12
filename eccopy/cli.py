@@ -82,6 +82,8 @@ def _build_parser() -> argparse.ArgumentParser:
                                                   "radar (0 = first); with --elevation")
     r.add_argument("--vel", help="variable with radial velocity, m/s (eccopy2d_v): combine "
                                  "reflectivity and velocity texture")
+    r.add_argument("--surf-alt-lim", help="eccopy2d_v: near-surface limit, m - a variable with "
+                                          "one value per column, or a number")
     r.add_argument("--terrain-ht", help="variable with terrain height (eccopy3d)")
     r.add_argument("--no-height", action="store_true",
                    help="eccopy3d: don't use the vertical coordinate as height")
@@ -128,6 +130,9 @@ def _run(args) -> int:
             raise SystemExit("eccopy: that run used radial velocity; give it with --vel")
         if cfg.get("first_gate") is not None and not args.elevation:
             raise SystemExit("eccopy: that run used the near-radar check; give --elevation")
+        if cfg.get("surf_alt_lim_per_column") and not args.surf_alt_lim:
+            raise SystemExit("eccopy: that run used a near-surface limit per column; "
+                             "give it with --surf-alt-lim")
         kwargs.update(run_kwargs_from_config(cfg))
     if args.window:
         kwargs["window"] = WindowSpec.from_string(args.window)
@@ -163,12 +168,12 @@ def _run(args) -> int:
                 fields[key] = ds_in[opt].load() if opt in ds_in else opt
         if args.no_height:
             fields["height"] = False
-        if args.elevation:
-            try:
-                fields["elevation"] = float(args.elevation)
-            except ValueError:
-                el = args.elevation
-                fields["elevation"] = ds_in[el].load() if el in ds_in else el
+        for opt, key in ((args.elevation, "elevation"), (args.surf_alt_lim, "surf_alt_lim")):
+            if opt:
+                try:
+                    fields[key] = float(opt)
+                except ValueError:
+                    fields[key] = ds_in[opt].load() if opt in ds_in else opt
         module = module or exr._infer_module(da)
         for key in ("return_texture", "tile"):
             if module != "eccopy3d":
