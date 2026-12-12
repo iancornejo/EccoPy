@@ -219,6 +219,7 @@ read each parameter.
 | `vel_base` | `-20.0` | | X | | |
 | `vel_texture_limit_high` | `5.0` | | X | | |
 | `fill` | `"linear"` | X | X | | |
+| `edges` | `None` | X | X | X | X |
 
 Convectivity is scaled across `[texture_limit_low, texture_limit_high]`;
 texture below the low limit gives missing convectivity rather than zero.
@@ -239,6 +240,15 @@ ECCO-V paper's text, the closest valid value (the earlier on a tie); and
 `min_frac_texture` and `min_frac_fit` (the (X) above) as in `eccopy2d_h`
 and `eccopy3d`. Texture away from gaps and the array's ends is identical in
 all three.
+
+`edges` decides what happens at the domain's edges. `None` keeps each
+module's reference behaviour: `eccopy1d` and `eccopy2d_v` carry the end
+values outward (`f_reflTexture.m`), and `eccopy2d_h` and `eccopy3d` leave a
+border half a window wide without texture, and so without a class
+(ConvStratFinder). `"missing"` treats the edge like any edge of echo, so a
+point there gets texture when enough of its window holds data
+(`min_frac_texture`, `min_frac_fit`), which matters for narrow swaths: a
+9-km swath at 1 km has no texture at all with a 7-km window otherwise.
 
 `min_valid_dbz` nulls reflectivity below the threshold before texture is
 computed. `None` means "use this module's reference default": `0.0` for
