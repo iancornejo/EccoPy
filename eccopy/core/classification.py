@@ -420,6 +420,91 @@ def class_basic_isotropic(conv: np.ndarray,
     return result
 
 
+def _pixels_by_label(labeled: np.ndarray, n: int) -> list:
+    """The flat indices of each label 1..n in ascending order - what
+    np.where((labeled == ii).ravel())[0] gives - for all labels at once,
+    without a pass over the whole array per label."""
+    flat = labeled.ravel()
+    nz = np.flatnonzero(flat)
+    order = np.argsort(flat[nz], kind="stable")
+    bounds = np.r_[0, np.cumsum(np.bincount(flat[nz], minlength=n + 1)[1:])]
+    idx = nz[order]
+    return [idx[bounds[i]:bounds[i + 1]] for i in range(n)]
+
+
+def _half_width(se: np.ndarray) -> int:
+    return int(se.shape[1] // 2) if se.ndim == 2 else 0
+
+
+def independent_stretches(active_cols: np.ndarray, connect_line_px: int,
+                          enlarge_close: list, erode_radius: int) -> list:
+    """
+    Column slices of a (Z, X) array that class_basic() can classify one at
+    a time with the same result: the columns holding mixed or convective
+    pixels (`active_cols`), grouped wherever the gap between them is wider
+    than any step can reach across, each padded by that reach.
+
+    A mask grows at most by its enlarge disk and its closing disk (the
+    Minkowski sum of the closing's primitives, each holding the origin),
+    then by the final dilation; the connection check looks a further half
+    line along each row. `enlarge_close` lists (enlarge, closing radius)
+    for the mixed and convective masks.
+    """
+    cols = np.flatnonzero(active_cols)
+    n = active_cols.size
+    if cols.size == 0:
+        return []
+    grow = max(_half_width(_disk(e)) + sum(_half_width(se) for se in _load_decomp(c))
+               for e, c in enlarge_close)
+    pad = grow + _half_width(_disk(erode_radius)) + 2
+    gap_min = max(2 * pad, grow + int(connect_line_px) // 2 + 2)
+    breaks = np.flatnonzero(np.diff(cols) > gap_min)
+    starts = np.r_[cols[0], cols[breaks + 1]]
+    ends = np.r_[cols[breaks], cols[-1]]
+    return [slice(int(max(0, a - pad)), int(min(n, b + pad + 1))) for a, b in zip(starts, ends)]
+
+
+def _enlarge_areas(mask: np.ndarray, nan_conv: np.ndarray, enlarge: int, close_r: int,
+                   line: np.ndarray, trim: np.ndarray, segs: list) -> np.ndarray:
+    """
+    f_classBasic.m's sequence for one mask - dilate by the enlarge disk,
+    close, clear missing points, fill holes, erode, drop vertical pieces the
+    horizontal line doesn't reach, dilate - run on each column stretch in
+    `segs`. Its two fallbacks (the closing or the erosion leaving nothing)
+    look at every stretch together, as they look at the whole array.
+    """
+    hor = [binary_dilation(mask[:, s], structure=line) for s in segs]
+    large1 = [binary_dilation(mask[:, s], structure=_disk(enlarge)) for s in segs]
+    large = [_sequential_close(a, close_r) for a in large1]
+    if not any(a.any() for a in large) and any(a.any() for a in large1):
+        large = large1
+    for a, s in zip(large, segs):
+        a[nan_conv[:, s]] = 0
+    large = [binary_fill_holes(a) for a in large]
+    # border_value=1 here (not scipy's default 0) is required for this
+    # erosion to be mathematically extensive relative to its input --
+    # see module docstring / border_value fix history.
+    eroded = [binary_erosion(a, structure=trim, border_value=1) for a in large]
+    if not any(a.any() for a in eroded) and any(a.any() for a in large):
+        eroded = large
+
+    out = np.zeros(mask.shape, dtype=bool)
+    for a, h, s in zip(eroded, hor, segs):
+        # Make sure we don't enlarge into unconnected areas.
+        for col_idx in np.where(a.any(axis=0))[0]:
+            col = a[:, col_idx].copy()
+            hor_col = h[:, col_idx]
+            lbl_col, n_pieces = label(col)
+            if n_pieces > 1:
+                for jj in range(1, n_pieces + 1):
+                    piece = lbl_col == jj
+                    if not hor_col[piece].any():
+                        col[piece] = 0
+                a[:, col_idx] = col
+        out[:, s] = binary_dilation(a, structure=trim)
+    return out
+
+
 def class_basic(conv: np.ndarray,
                 strat_mixed: float,
                 mixed_conv: float,
@@ -435,7 +520,8 @@ def class_basic(conv: np.ndarray,
                 erode_radius: int = 3,
                 rain_check_below_frac: float = 0.8,
                 rain_check_strat_frac: float = 0.8,
-                rain_check_min_thickness: int = 5) -> np.ndarray:
+                rain_check_min_thickness: int = 5,
+                stretches: bool = True) -> np.ndarray:
     """
     Basic convective / mixed / stratiform classification.
     Port of MATLAB f_classBasic.m -- see module docstring for the
@@ -488,6 +574,12 @@ def class_basic(conv: np.ndarray,
         `rain_check_strat_frac` of the column above it is stratiform and
         that column is more than `rain_check_min_thickness` pixels thick
         (median). f_classBasic.m uses 0.8, 0.8 and 5.
+    stretches : bool
+        Grow the mixed and convective areas one stretch of columns at a
+        time, where stretches are farther apart than any step reaches (see
+        `independent_stretches()`). The result is identical; a long, mostly
+        empty curtain classifies many times faster. False runs every step
+        on the whole array.
 
     Returns
     -------
@@ -521,9 +613,9 @@ def class_basic(conv: np.ndarray,
         # Read only below, so no copy unless melt is not already float64.
         melt = np.asarray(melt, dtype=float)
         labeled_mixed, n_mixed = label(mask_mixed, structure=_CONN8)
-        for ii in range(1, n_mixed + 1):
-            pix_flat = np.where((labeled_mixed == ii).ravel())[0]
-            melt_area = melt.ravel()[pix_flat]
+        melt_flat = melt.ravel()      # once: a broadcast profile copies here
+        for ii, pix_flat in enumerate(_pixels_by_label(labeled_mixed, n_mixed), start=1):
+            melt_area = melt_flat[pix_flat]
             below_frac = np.sum(melt_area < 20) / max(len(pix_flat), 1)
             if below_frac <= rain_check_below_frac:
                 continue
@@ -581,64 +673,24 @@ def class_basic(conv: np.ndarray,
     trim = _disk(erode_radius)
     close_m = enlarge_mixed * 3 if close_mixed is None else int(close_mixed)
     close_c = enlarge_conv * 5 if close_conv is None else int(close_conv)
-
-    hor_large = binary_dilation(mask_mixed, structure=line)
-
-    # --- Mixed region: enlarge, close, fill, erode ---
-    mixed_large1 = binary_dilation(mask_mixed, structure=_disk(enlarge_mixed))
-    mixed_large = _sequential_close(mixed_large1, close_m)
-    if not mixed_large.any() and mixed_large1.any():
-        mixed_large = mixed_large1
-    mixed_large[np.isnan(conv)] = 0
-    mixed_large = binary_fill_holes(mixed_large)
-    # border_value=1 here (not scipy's default 0) is required for this
-    # erosion to be mathematically extensive relative to its input --
-    # see module docstring / border_value fix history.
-    mixed_large_e = binary_erosion(mixed_large, structure=trim, border_value=1)
-    if not mixed_large_e.any() and mixed_large.any():
-        mixed_large_e = mixed_large
-    mixed_large = mixed_large_e
-
-    for col_idx in np.where(mixed_large.any(axis=0))[0]:
-        col = mixed_large[:, col_idx].copy()
-        hor_col = hor_large[:, col_idx]
-        lbl_col, n_pieces = label(col)
-        if n_pieces > 1:
-            for jj in range(1, n_pieces + 1):
-                piece = lbl_col == jj
-                if not hor_col[piece].any():
-                    col[piece] = 0
-            mixed_large[:, col_idx] = col
-
-    mixed_large = binary_dilation(mixed_large, structure=trim)
-
-    # --- Convective region: enlarge, close, fill, erode ---
     mask_conv = conv >= mixed_conv
-    hor_large2 = binary_dilation(mask_conv, structure=line)
+    nan_conv = np.isnan(conv)
 
-    conv_large1 = binary_dilation(mask_conv, structure=_disk(enlarge_conv))
-    conv_large = _sequential_close(conv_large1, close_c)
-    if not conv_large.any() and conv_large1.any():
-        conv_large = conv_large1
-    conv_large[np.isnan(conv)] = 0
-    conv_large = binary_fill_holes(conv_large)
-    conv_large_e = binary_erosion(conv_large, structure=trim, border_value=1)
-    if not conv_large_e.any() and conv_large.any():
-        conv_large_e = conv_large
-    conv_large = conv_large_e
+    # Stretches of columns far enough apart that no step below can reach
+    # from one to the next are processed one at a time, which skips the
+    # empty columns between them; the whole-array fallbacks are still
+    # decided over all of them together, so the result is the same.
+    if stretches and conv.ndim == 2:
+        segs = independent_stretches(
+            (mask_mixed | mask_conv).any(axis=0), connect_line_px,
+            [(enlarge_mixed, close_m), (enlarge_conv, close_c)], erode_radius)
+    else:
+        segs = [slice(None)]
 
-    for col_idx in np.where(conv_large.any(axis=0))[0]:
-        col = conv_large[:, col_idx].copy()
-        hor_col = hor_large2[:, col_idx]
-        lbl_col, n_pieces = label(col)
-        if n_pieces > 1:
-            for jj in range(1, n_pieces + 1):
-                piece = lbl_col == jj
-                if not hor_col[piece].any():
-                    col[piece] = 0
-            conv_large[:, col_idx] = col
-
-    conv_large = binary_dilation(conv_large, structure=trim)
+    # --- Mixed region: enlarge, close, fill, erode, check, dilate ---
+    mixed_large = _enlarge_areas(mask_mixed, nan_conv, enlarge_mixed, close_m, line, trim, segs)
+    # --- Convective region: the same with its own sizes ---
+    conv_large = _enlarge_areas(mask_conv, nan_conv, enlarge_conv, close_c, line, trim, segs)
 
     result[conv_large] = 3
     result[np.isnan(result) & mixed_large] = 2
@@ -881,8 +933,7 @@ def class_sub_2d(class_in: np.ndarray,
     melt[np.isnan(melt_orig)] = np.nan
     temp[(dist_asl_topo < min_ht_deep_m) & (temp < div_c)] = div_c
 
-    for ii in range(1, n_conv + 1):
-        pix_flat = np.where((labeled_conv == ii).ravel())[0]
+    for pix_flat in _pixels_by_label(labeled_conv, n_conv):
         rows, cols = np.unravel_index(pix_flat, class_in.shape)
 
         if elev is not None and first_row is not None:
