@@ -6,6 +6,26 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **A warning for texture windows narrower than 2 grid points.** In
+  `eccopy2d_h` and `eccopy3d` such a radius is widened in 10 % steps until
+  it spans 2 points, as LROSE's ConvStratFinder does (7 km acts as about
+  7.7 km on a 4.9-km grid); in `eccopy1d` and `eccopy2d_v` a window of
+  1 point each side gives texture from 3 points, and one under half a
+  grid step gives none. Each now warns, naming the spacing and, for
+  length windows, `presets.window_for_grid()`. The warning points at the
+  caller's own line. Results are unchanged.
+- **Two guides on the documentation site.** "Settings for a new radar":
+  `dbz_base` by band (the 3-D paper's values and the ECCO-V drivers'),
+  the texture window on coarse grids, `texture_limit_high`, morphology
+  sizes in pixels, the near-surface limit and the melting layer and
+  divergence level. "Differences from MATLAB and C++": where EccoPy
+  knowingly departs from the reference code (the last column
+  `f_reflTexture.m` never computes; `strel('line', 100, 0)`, probably
+  101 pixels; the isotherm interpolation; 3-D region growing order;
+  velocity texture's fallback), where the code departs from the papers
+  (gap filling, small features, the sub-classification heights, the
+  divergence level) and what neither paper describes (narrow windows,
+  domain edges, the reflectivity floor). The README links both.
 - **A near-surface limit per column** for `eccopy2d_v`:
   `run(surf_alt_lim=...)` takes one value per column (metres, shape (X,))
   for a radar whose lowest usable height changes along the curtain, as a

@@ -416,8 +416,16 @@ result = eccopy2d_v.run(dbz, z, t, vel=vel, **p.kwargs())
 `presets.dbz_base_for_band("Ka")` gives `dbz_base` for a band (0 dBZ for
 S, C, X and Ku; −10 dBZ for Ka and W), and `presets.window_for_grid(3.0)`
 a texture radius for a coarser horizontal grid, after the 3-D paper's
-Sec. 3f (7 km at 1 km, 12.5 km at 5 km). On the command line,
+Sec. 3f (7 km at 1 km, 12.5 km at 5 km). EccoPy warns when a texture
+window spans fewer than 2 grid points. On the command line,
 `eccopy run in.nc out.nc --var DBZ --preset cloudsat` and `eccopy presets`.
+
+For a radar the presets don't cover, the documentation site's
+[Settings for a new radar](https://iancornejo.github.io/EccoPy/settings/)
+goes through what to check, and
+[Differences from MATLAB and C++](https://iancornejo.github.io/EccoPy/fidelity/)
+lists where EccoPy knowingly departs from the reference code, and where
+that code departs from the papers.
 
 ## Composites and saving results
 

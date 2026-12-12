@@ -173,14 +173,55 @@ def _resolve_radius_rows_1d(window: WindowSpec,
         # (stride-0) axis repeats values without changing their median.
         median_spacing = np.array(_nanmedian_all(spacing_rows))
         r = int(window.pixel_radius_field(median_spacing))
+        _warn_narrow_window_1d(window, r, float(median_spacing))
         return np.full((1, n), r, dtype=int)
 
     if nRows == 1 or spacing_rows.strides[0] == 0:
-        return window.pixel_radius_field(spacing_rows[:1])
-    radius_rows = window.pixel_radius_field(spacing_rows)
-    if np.all(radius_rows == radius_rows[0]):
-        return radius_rows[:1]
+        radius_rows = window.pixel_radius_field(spacing_rows[:1])
+    else:
+        radius_rows = window.pixel_radius_field(spacing_rows)
+        if np.all(radius_rows == radius_rows[0]):
+            radius_rows = radius_rows[:1]
+    if radius_rows.size:
+        _warn_narrow_window_1d(window, int(radius_rows.min()),
+                               float(np.nanmax(spacing_rows)), varying=True)
     return radius_rows
+
+
+def _caller_level() -> int:
+    """warnings.warn's stacklevel, from the function about to warn, that
+    points at the first caller outside the eccopy package (its tests count
+    as outside), however deep the call came in."""
+    import sys
+    from types import FrameType
+    frame: Optional[FrameType] = sys._getframe(2)
+    level = 2
+    while frame is not None:
+        name = str(frame.f_globals.get("__name__", ""))
+        if not (name == "eccopy" or name.startswith("eccopy.")) or name.startswith("eccopy.tests"):
+            return level
+        frame = frame.f_back
+        level += 1
+    return 2
+
+
+def _warn_narrow_window_1d(window: WindowSpec, radius: int, spacing_base: float,
+                           varying: bool = False) -> None:
+    """A UserWarning when a physical window resolves to fewer than 2
+    points each side (spacing in the window's base unit, m or s)."""
+    if radius >= 2 or window.is_pixel or not np.isfinite(spacing_base):
+        return
+    length = window.base_kind == "length_m"
+    step = f"{spacing_base / 1000:.3g} km" if length else f"{spacing_base:.3g} s"
+    where = "at the coarsest spacing" if varying else "at this spacing"
+    what = ("so no texture can be computed and it comes out missing" if radius == 0
+            else "so texture comes from 3 points and is noisy")
+    hint = (f"; presets.window_for_grid({spacing_base / 1000:.3g}) gives the radius the 3-D "
+            "paper used for a grid this coarse" if length else "")
+    value, unit = cast(tuple, window.size)
+    warnings.warn(f"The {float(value):g} {unit} texture window spans {radius} point(s) "
+                  f"each side {where} ({step}), {what}{hint}. Give a wider window to avoid "
+                  "this.", UserWarning, stacklevel=_caller_level())
 
 
 @njit(cache=True)
@@ -839,6 +880,25 @@ def _max_half_width_core(radius_km: float, dx_km: np.ndarray, dy_km: np.ndarray)
     ny_tex = max(1, int(np.floor(radius_km / min_dy + 0.5)))
     nx_tex = max(1, int(np.floor(radius_km / min_dx + 0.5)))
     return nx_tex, ny_tex
+
+
+def _warn_widened_kernel(radius_km: float, dx_km: float, dy_km: float) -> None:
+    """A UserWarning when a texture radius spans under 2 grid points, so
+    the uniform kernel is widened (x 1.1 until it spans 2), as
+    ConvStratFinder::_computeKernels() does, rather than used as asked."""
+    if not (dx_km > 0 and dy_km > 0):
+        return
+    r = float(radius_km)
+    if np.floor(r / dy_km + 0.5) >= 2 and np.floor(r / dx_km + 0.5) >= 2:
+        return
+    while np.floor(r / dy_km + 0.5) < 2 or np.floor(r / dx_km + 0.5) < 2:
+        r *= 1.1
+    coarse = max(dx_km, dy_km)
+    warnings.warn(f"The {radius_km:g} km texture radius spans under 2 grid points at this "
+                  f"spacing (dy {dy_km:.3g} km, dx {dx_km:.3g} km), so EccoPy widens it to "
+                  f"{r:.3g} km, as LROSE's ConvStratFinder does. "
+                  f"presets.window_for_grid({coarse:.3g}) gives the radius the 3-D paper used "
+                  "for a grid this coarse.", UserWarning, stacklevel=_caller_level())
 
 
 def _max_half_width(radius_km: float, dx_km: np.ndarray, dy_km: np.ndarray):
@@ -1572,6 +1632,7 @@ def _prepare_texture_2d(radius_km: float,
         # LROSE's own mean-latitude approach for lat/lon grids.
         dy_km = _nanmedian_all(dy)
         dx_km = _nanmedian_all(dx)
+        _warn_widened_kernel(radius_km, dx_km, dy_km)
         jdx, jdy, _, _, nx_tex, ny_tex = _build_kernel_offsets_uniform_arrays(
             radius_km, dx_km, dy_km)
         row_kernel = np.full(ny, ROW_SKIP, dtype=np.int64)
