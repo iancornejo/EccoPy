@@ -6,6 +6,26 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **A choice of gap filling before the 1-D texture**
+  (`TextureParams.fill`, for `eccopy1d` and `eccopy2d_v`, radial velocity
+  included): `"linear"` (default, `f_reflTexture.m`'s `fillmissing`:
+  straight lines across gaps, end values carried outward), `"nearest"`
+  (the ECCO-V paper's Sec. 3a: the closest valid value along the texture
+  axis, the earlier on a tie) or `"none"` (nothing filled: each window uses
+  its valid points, needing `min_frac_texture` of them for texture and
+  `min_frac_fit` for the line fit, as the 3-D paper and ConvStratFinder
+  do). With `"none"` the line is fitted over the valid points only; fitting
+  it over the whole window with missing points left out, as the code does,
+  would leave texture of 21.6 on a clean ramp beside a gap. Away from gaps
+  and the array's ends all three give identical texture, bit for bit. Effect
+  against `"linear"`: `"nearest"` changes 0.19 % of echo pixels on the S-Pol
+  RHI, 0.26 % on the synthetic DPR curtain (3.9 % at 1-km columns), 0.00 %
+  on a Cloudnet-like day and 0.6 % on the disdrometer series; `"none"`
+  changes 5.7 %, 2.4 % (6.1 %), 0.4 % and 7.1 %, all within a window of a
+  gap or end, mostly towards convective at echo edges. On the DPR curtain
+  `"none"` also lowers the share of convective footprints whose lowest bin
+  comes out stratiform (the ragged-bottom effect S17 found) from 58 % to
+  49 % (3.0 % to 1.3 % at 1-km columns).
 - **A warning for texture windows narrower than 2 grid points.** In
   `eccopy2d_h` and `eccopy3d` such a radius is widened in 10 % steps until
   it spans 2 points, as LROSE's ConvStratFinder does (7 km acts as about

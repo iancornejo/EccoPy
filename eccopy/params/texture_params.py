@@ -18,8 +18,11 @@ class TextureParams(_Serializable):
     Defaults follow the ConvStratFinder constructor.
     ------------------------------------------------
     dbz_base             : float       Subtracted before texture.      Default: 0.
-    min_frac_texture     : float       Min coverage for texture.       Default: 0.25.
-    min_frac_fit         : float       Min coverage for planar fit.    Default: 0.67.
+    min_frac_texture     : float       Min coverage for texture (2-D-H,
+                                       3-D; 1-D and 2-D-V with
+                                       fill="none").                  Default: 0.25.
+    min_frac_fit         : float       Min coverage for the planar (or
+                                       line) fit, likewise.           Default: 0.67.
     texture_limit_low    : float       Texture below this -> convectivity
                                        is missing. Convectivity is scaled
                                        across [low, high].            Default: 0.
@@ -35,6 +38,22 @@ class TextureParams(_Serializable):
     dbz_for_echo_tops    : float       Reflectivity threshold defining
                                        echo top; populates Result3D.
                                        echo_top_km.                   Default: 18.
+
+    Gap filling before texture (eccopy1d and eccopy2d_v)
+    ---------------------------------------------------
+    fill                 : str         "linear" (f_reflTexture.m's
+                                       fillmissing: straight lines across
+                                       gaps, end values carried outward),
+                                       "nearest" (the ECCO-V paper's text,
+                                       Sec. 3a: the closest valid value,
+                                       the earlier on a tie) or "none"
+                                       (nothing filled; each window uses
+                                       its valid points, needing
+                                       min_frac_texture of them for texture
+                                       and min_frac_fit for the line fit,
+                                       as the 3-D paper does). eccopy2d_h
+                                       and eccopy3d always use the valid
+                                       points.                         Default: "linear".
 
     Velocity texture (eccopy2d_v with `vel` only; ECCO-V paper Sec. 3a,
     f_velTexture.m and run_ecco_v_cloudnet.m). Ignored without `vel`.
@@ -55,6 +74,11 @@ class TextureParams(_Serializable):
     dbz_for_echo_tops: float = 18.0
     vel_base:          float = -20.0
     vel_texture_limit_high: float = 5.0
+    fill:              str   = "linear"
+
+    def __post_init__(self):
+        if self.fill not in ("linear", "nearest", "none"):
+            raise ValueError(f"fill must be 'linear', 'nearest' or 'none'; got {self.fill!r}")
 
     def resolve_min_valid_dbz(self, module_default: float) -> float:
         """
