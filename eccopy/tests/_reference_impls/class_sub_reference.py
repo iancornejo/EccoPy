@@ -30,7 +30,8 @@ def class_sub_reference(class_in, asl, topo, melt_orig, temp, elev, first_row, s
                         ht_mid=2000, ht_deep=4000, near_surf=500, div=-25,
                         near_pix=10, near_ground=500):
     """The keyword values are f_classSub.m's literals; the tests vary them
-    to check class_sub_2d's matching parameters."""
+    to check class_sub_2d's matching parameters. `surf_alt_lim` may also
+    hold one value per column (EccoPy 1.2)."""
     class_sub = np.full(class_in.shape, np.nan)
     dist = asl - topo
     melt = melt_orig.copy()
@@ -49,7 +50,8 @@ def class_sub_reference(class_in, asl, topo, melt_orig, temp, elev, first_row, s
         else:
             plane = 0
         up = elev is not None and np.median(elev[cols]) > 0
-        if np.sum(dist[rows, cols] < near_surf + surf_alt_lim) == 0:
+        lim = surf_alt_lim if np.ndim(surf_alt_lim) == 0 else np.asarray(surf_alt_lim)[cols]
+        if np.sum(dist[rows, cols] < near_surf + lim) == 0:
             code = 30 if (plane > near_pix and up) else 32
         else:
             m = melt[rows, cols]

@@ -24,8 +24,9 @@ run() takes the coordinates from the DataArray itself:
 The module is inferred from the dimensions (1-D: eccopy1d, 3-D: eccopy3d,
 2-D: eccopy2d_v when the first dimension is vertical - z, height,
 altitude, level, range, gate - else eccopy2d_h) unless given. Extra
-fields (height, temp, melt, topo, terrain_ht) can be arrays, DataArrays
-(lined up by dimension name) or the name of a coordinate of `da`. For
+fields (height, temp, melt, topo, terrain_ht, and for eccopy2d_v vel,
+elevation and surf_alt_lim) can be arrays, DataArrays (lined up by
+dimension name) or the name of a coordinate of `da`. For
 eccopy3d the vertical coordinate is used as `height` unless height=False.
 
 to_dataset(result, ...) converts any result, and from_dataset(ds) reads a
@@ -124,7 +125,8 @@ def _coord(da, dim):
 
 
 def run(da, module: Optional[str] = None, *, height=None, temp=None, melt=None,
-        topo=None, terrain_ht=None, vel=None, elevation=None, keep_dbz: bool = False, composites: bool = True,
+        topo=None, terrain_ht=None, vel=None, elevation=None, surf_alt_lim=None,
+        keep_dbz: bool = False, composites: bool = True,
         convective_dbz: bool = False, names: str = "eccopy", **run_kwargs: Any):
     """
     Run an EccoPy module on a DataArray of reflectivity (dBZ) and return
@@ -138,8 +140,10 @@ def run(da, module: Optional[str] = None, *, height=None, temp=None, melt=None,
     module = module or _infer_module(da)
     dims = da.dims
     result: Any
-    if (vel is not None or elevation is not None) and module != "eccopy2d_v":
-        raise ValueError(f"vel and elevation are used by eccopy2d_v only, not {module}")
+    if (vel is not None or elevation is not None or surf_alt_lim is not None) \
+            and module != "eccopy2d_v":
+        raise ValueError(f"vel, elevation and surf_alt_lim are used by eccopy2d_v only, "
+                         f"not {module}")
     if module == "eccopy3d" and run_kwargs.get("tile") is not None:
         # Tiled: eccopy3d reads the DataArray a tile at a time, so a lazily
         # opened file is never loaded whole.
@@ -160,7 +164,8 @@ def run(da, module: Optional[str] = None, *, height=None, temp=None, melt=None,
         topo_arr = _field(topo, da, km=True)
         result = eccopy2d_v.run(dbz, z, x, height=h, melt=_field(melt, da),
                                 temp=_field(temp, da), topo=topo_arr, vel=_field(vel, da),
-                                elevation=_field(elevation, da), **run_kwargs)
+                                elevation=_field(elevation, da),
+                                surf_alt_lim=_field(surf_alt_lim, da), **run_kwargs)
     elif module == "eccopy2d_h":
         cy, cx = _coord(da, dims[0]), _coord(da, dims[1])
         if _is_degrees(dims[0], cy) and _is_degrees(dims[1], cx):

@@ -6,6 +6,22 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **A near-surface limit per column** for `eccopy2d_v`:
+  `run(surf_alt_lim=...)` takes one value per column (metres, shape (X,))
+  for a radar whose lowest usable height changes along the curtain, as a
+  spaceborne radar's clutter-free bottom does, or a number that replaces
+  `class_params.surf_alt_lim`. Both of its roles follow the column: the
+  near-surface test in `class_sub_2d` (which now also accepts the array)
+  and `remove_surface_echo`. NaN falls back to `class_params.surf_alt_lim`.
+  The config records a number with the class parameters and an array only
+  as `surf_alt_lim_per_column`; `eccopy run --surf-alt-lim VAR|NUMBER`
+  and `eccopy.xr.run(surf_alt_lim=...)` take it, and `--config` asks for
+  the variable again. Defaults unchanged. On the synthetic DPR curtain
+  (clutter-free bottom 0.8–1.4 km), the stock 500 m test calls every
+  convective pixel elevated; a value per column (the bottom plus one
+  125 m bin) calls 3.8 % elevated, the same echo types as the one value
+  per curtain S17 used, which over-allows only where the bottom varies by
+  more than the margin.
 - **f_classBasic.m's and f_classSub.m's fixed sizes and thresholds as
   parameters** (`eccopy2d_v`; the basic ones in `eccopy1d` too). New
   `ClassificationParams` fields, each defaulting to the MATLAB literal so

@@ -759,7 +759,7 @@ def class_sub_2d(class_in: np.ndarray,
                   temp: np.ndarray,
                   elev: Optional[np.ndarray] = None,
                   first_row: Optional[int] = None,
-                  surf_alt_lim: float = 0.0,
+                  surf_alt_lim=0.0,
                   dtype=np.float64,
                   *,
                   min_ht_mid_m: float = 2000.0,
@@ -815,7 +815,11 @@ def class_sub_2d(class_in: np.ndarray,
         Temperature field, deg C.
     elev, first_row : optional
         Near-aircraft override logic (rarely needed) -- see f_classSub.m.
-    surf_alt_lim : float, metres
+    surf_alt_lim : float or np.ndarray, metres
+        Added to `near_surface_m` in the near-surface test: a number, or one
+        value per column (shape (X,), or (Z, X) holding the same value down
+        each column) where the lowest usable height changes along the
+        curtain, as a spaceborne radar's clutter-free bottom does.
     dtype : {np.float64, np.float32}
         Floating type of the returned codes (exact in either).
     min_ht_mid_m, min_ht_deep_m : float, metres AGL
@@ -862,6 +866,16 @@ def class_sub_2d(class_in: np.ndarray,
 
     div_c = float(divergence_temp_c)
     n_near = int(near_radar_pixels)
+    # The near-surface limit: one number, as in f_classSub.m, or a value
+    # per pixel from a per-column array.
+    surf = np.asarray(surf_alt_lim, dtype=float)
+    near_lim_flat = None
+    if surf.ndim:
+        try:
+            near_lim_flat = (near_surface_m + np.broadcast_to(surf, class_in.shape)).ravel()
+        except ValueError:
+            raise ValueError(f"surf_alt_lim must be a number or have shape (X,) or (Z, X) = "
+                             f"{class_in.shape}; got {surf.shape}") from None
     melt = melt_orig.copy()
     melt[dist_asl_topo < min_ht_mid_m] = 9
     melt[np.isnan(melt_orig)] = np.nan
@@ -884,7 +898,10 @@ def class_sub_2d(class_in: np.ndarray,
             plane_pix = 0
 
         asl_area = dist_asl_topo.ravel()[pix_flat]
-        near_surf_pix = int(np.sum(asl_area < near_surface_m + surf_alt_lim))
+        if near_lim_flat is None:
+            near_surf_pix = int(np.sum(asl_area < near_surface_m + surf_alt_lim))
+        else:
+            near_surf_pix = int(np.sum(asl_area < near_lim_flat[pix_flat]))
 
         if near_surf_pix == 0:
             if elev is not None and plane_pix > n_near and np.nanmedian(elev[cols]) > 0:

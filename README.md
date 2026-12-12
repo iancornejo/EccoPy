@@ -305,7 +305,9 @@ stratiform (the paper's −25 °C isotherm); for a divergence level set by
 height, as the paper did for CloudSat, build `melt` and `temp` with
 `core.temperature.levels_from_heights()`. `near_surface_m` plus
 `surf_alt_lim` is how close to the ground a convective area must reach to
-count as reaching the surface, and `near_radar_*` belong to the near-radar
+count as reaching the surface (`eccopy2d_v.run(surf_alt_lim=...)` also
+takes one value per column, for a radar whose lowest usable height changes
+along the curtain, as a spaceborne radar's clutter-free bottom does), and `near_radar_*` belong to the near-radar
 check (`elevation`, `first_gate`). `f_classSub.m`'s melt threshold of 15
 stays fixed: it belongs to the melt field's coding (10 below, 20 above).
 
@@ -340,7 +342,7 @@ Every module takes `window`, `coord_mode`, `kernel_mode` and
 | Module | Additional arguments |
 |---|---|
 | `eccopy1d` | `min_convective_length`, `dtype` |
-| `eccopy2d_v` | `height`, `melt`, `temp`, `topo`, `remove_surface_echo`, `dtype`, `vel`, `elevation`, `first_gate` |
+| `eccopy2d_v` | `height`, `melt`, `temp`, `topo`, `remove_surface_echo`, `dtype`, `vel`, `elevation`, `first_gate`, `surf_alt_lim` |
 | `eccopy2d_h` | `min_convective_area`, `n_threads`, `grid`, `dtype` |
 | `eccopy3d` | `height`, `temp`, `terrain_ht`, `n_threads`, `levels`, `dtype`, `return_texture` |
 
