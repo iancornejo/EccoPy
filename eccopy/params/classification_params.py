@@ -5,7 +5,7 @@ entirely (MATLAB ECCO-V's f_classBasic.m) -- confirmed against that source.
 
 from __future__ import annotations
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Tuple
 
 import numpy as np
 
@@ -78,6 +78,18 @@ class ClassificationParams(_Serializable):
                                be stratiform to drop it.        Default: 0.8
     rain_check_min_thickness : int    Median thickness (pixels) that
                                column must exceed.              Default: 5
+
+    pixel_size       : (float, float)|None  What one pixel of the sizes
+                               above (and enlarge_*) stands for, across and
+                               down, in the units of the run's coordinates
+                               (coords_x and coords_z: km, or s for a time
+                               axis). None (default) keeps MATLAB's shapes,
+                               sizes in the data's own pixels. Set, every
+                               disk becomes a Euclidean ellipse of radius x
+                               pixel_size, scaled to the grid's spacing, so
+                               the same settings mean the same distances on
+                               any grid; e.g. (1.0, 0.25) makes enlarge 5 a
+                               5 km by 1.25 km ellipse.         Default: None
 
     f_classSub.m's fixed heights and thresholds (EccoPy-2D-V)
     ---------------------------------------------------------
@@ -212,6 +224,9 @@ class ClassificationParams(_Serializable):
     near_radar_pixels:   int = 10
     near_radar_ground_m: float = 500.0
 
+    # Morphology sizes in the data's units instead of pixels.
+    pixel_size: Optional[Tuple[float, float]] = None
+
     def __post_init__(self):
         """Reject parameter values that cannot be used."""
         mo = self.min_overlap_for_convective_clumps
@@ -226,6 +241,12 @@ class ClassificationParams(_Serializable):
             if value is None and name.startswith("close_"):
                 continue
             setattr(self, name, _whole_number(name, value, low))
+        if self.pixel_size is not None:
+            ps = tuple(float(v) for v in self.pixel_size)
+            if len(ps) != 2 or not all(np.isfinite(v) and v > 0 for v in ps):
+                raise ValueError("pixel_size must be two positive numbers, (across, down); "
+                                 f"got {self.pixel_size!r}")
+            self.pixel_size = (ps[0], ps[1])
 
 
 def _whole_number(name: str, value, low: int) -> int:

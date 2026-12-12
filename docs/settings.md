@@ -52,9 +52,15 @@ paper used 25 for GPM. The presets carry each.
 a grid unlike the drivers' they span very different distances: on GPM
 DPR's curtains (4.9 km between footprints, 125 m bins) the default
 enlarge of 5 reaches 24 km along track but 625 m vertically, and the
-100-pixel connection line 488 km. Scale them to the grid, or remove small
-features first with `min_feature_area` (the ECCO-V paper removed features
-under 500 points for HCR).
+100-pixel connection line 488 km.
+
+`ClassificationParams.pixel_size` gives the sizes in the data's own units
+instead: the (across, down) distance one pixel of the sizes stands for.
+Each disk becomes a Euclidean ellipse scaled to the grid, so the same
+settings mean the same distances on any grid; `pixel_size=(1.0, 0.125)`
+makes an enlarge of 5 a 5 km by 625 m ellipse on DPR's grid as on any
+other. Removing small features first with `min_feature_area` helps too
+(the ECCO-V paper removed features under 500 points for HCR).
 
 ## Near the surface: `surf_alt_lim`
 
